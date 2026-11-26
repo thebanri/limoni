@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image/png"
 	"io"
 	"os"
 	"strings"
@@ -39,11 +42,8 @@ func TestKittyOut(t *testing.T) {
 
 	got := out("\x1b[3;5H\x1bP0;1;0q\"1;1;20;45#1;2;100;0;0#1!20~-!20~-!20~-!20~-!20~-!20~-!20~-!20~\x1b\\")
 	id := "i=2113929217" // kittyOutBase+1
-	for _, want := range []string{"\x1b_Ga=t,f=32,o=z,q=2," + id + ",s=20,v=48,m=0;",
-		"\x1b[3;5H\x1b_Ga=p,p=1,q=2,C=1," + id + ",c=2,r=3,h=48\x1b\\\x1b[5;5H"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("sixel sent as\n%q\nwant it to hold %q", got, want)
-		}
+	if !strings.Contains(got, "\x1b[3;5H\x1b_Ga=T,f=100,t=d,q=2,C=1,"+id+",c=2,r=3,m=0;") || !strings.HasSuffix(got, "\x1b[5;5H") {
+		t.Fatalf("sixel sent as %q", got)
 	}
 	if strings.Contains(got, "\x1bP") || strings.ContainsRune(got, '▀') {
 		t.Fatal("the sixel itself, or half blocks, went to the terminal too")
@@ -51,16 +51,38 @@ func TestKittyOut(t *testing.T) {
 	if got := out("\r\n"); strings.Contains(got, "\x1b_G") {
 		t.Fatalf("an unchanged picture was sent again: %q", got)
 	}
-	if got := out("\x1b[5;1H$ ls -la"); !strings.Contains(got, "\x1b[3;5H\x1b_Ga=p,p=1,q=2,C=1,"+id+",c=2,r=2,h=32\x1b\\") {
+	got = out("\x1b[5;1H$ ls -la")
+	del := "\x1b_Ga=d,d=I,q=2," + id + "\x1b\\"
+	cut := strings.Index(got, "\x1b[3;5H\x1b_Ga=T,f=100,t=d,q=2,C=1,"+id+",c=2,r=2,m=0;")
+	if cut < 0 || !strings.Contains(got[:cut], del) {
 		t.Fatalf("a prompt over its last row did not cut it: %q", got)
 	}
-	if got := out("\x1b[3;5Hx"); !strings.Contains(got, "\x1b_Ga=d,d=I,q=2,"+id+"\x1b\\") {
+	if h := pngHeight(t, got[cut+len("\x1b[3;5H"):]); h != 32 {
+		t.Fatalf("cut to %d pixel rows, want 32 of 48", h)
+	}
+	if got := out("\x1b[3;5Hx"); !strings.Contains(got, del) {
 		t.Fatalf("written over in its first row, it stayed: %q", got)
 	}
 	own := "\x1b_Ga=T,f=100,i=5;AAAA\x1b\\"
 	if got := out(own); got != own {
 		t.Fatalf("the program's kitty command came out as %q", got)
 	}
+}
+
+// pngHeight decodes the picture of the first kitty command in s.
+func pngHeight(t *testing.T, s string) int {
+	t.Helper()
+	_, rest, _ := strings.Cut(s, ";")
+	data, _, _ := strings.Cut(rest, "\x1b\\")
+	b, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Height
 }
 
 func TestKittyAnswer(t *testing.T) {
