@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/thebanri/limoni/actions"><img src="https://img.shields.io/github/actions/workflow/status/thebanri/limoni/ci.yml?branch=main&style=flat-square&logo=github" alt="Derleme Durumu"></a>
   <a href="https://pkg.go.dev/github.com/thebanri/limoni"><img src="https://img.shields.io/badge/go.dev-referans-007d9c?style=flat-square&logo=go&logoColor=white" alt="Go Referansı"></a>
+  <a href="https://app.codecov.io/gh/thebanri/limoni"><img src="https://img.shields.io/codecov/c/github/thebanri/limoni?style=flat-square&logo=codecov" alt="Kapsam"></a>
   <a href="https://golang.org"><img src="https://img.shields.io/badge/go-%3E%3D%201.25-blue?style=flat-square&logo=go" alt="Go Sürümü"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-Apache_2.0-blue?style=flat-square" alt="Lisans"></a>
   <a href="docs/tr/benchmarks.md"><img src="https://img.shields.io/badge/%C3%A7izim%20yolu-0_B%2Fop-brightgreen?style=flat-square" alt="Sıfır Bellek Tahsisatı"></a>
