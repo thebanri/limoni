@@ -2,11 +2,11 @@ package widgets
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"github.com/thebanri/limoni/core/accessibility"
 	"github.com/thebanri/limoni/core/buffer"
 	"github.com/thebanri/limoni/core/cell"
+	"github.com/thebanri/limoni/core/grapheme"
 	"github.com/thebanri/limoni/layout"
 )
 
@@ -200,25 +200,24 @@ func wrapTextLines(lines []Line, maxWidth int) []Line {
 	flush := func() { result = append(result, current); current = Line{}; currentWidth = 0 }
 	for _, line := range lines {
 		for _, span := range line.Spans {
-			text := span.Text
-			for len(text) > 0 {
-				r, size := utf8.DecodeRuneInString(text)
-				if r == '\n' {
+			// By grapheme cluster: a combining mark or a ZWJ sequence stays
+			// with the character it belongs to.
+			for text := span.Text; len(text) > 0; {
+				var cluster string
+				var w int
+				cluster, w, text = grapheme.Next(text)
+				if cluster == "\n" || cluster == "\r\n" {
 					flush()
-					text = text[size:]
 					continue
 				}
-				w := cell.RuneWidth(r)
 				if w == 0 {
-					text = text[size:]
 					continue
 				}
 				if currentWidth > 0 && currentWidth+w > maxWidth {
 					flush()
 				}
-				current.Spans = append(current.Spans, Span{Text: string(r), Style: span.Style, Role: span.Role, OnClick: span.OnClick})
+				current.Spans = append(current.Spans, Span{Text: cluster, Style: span.Style, Role: span.Role, OnClick: span.OnClick})
 				currentWidth += w
-				text = text[size:]
 			}
 		}
 		flush()
