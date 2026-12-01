@@ -127,6 +127,16 @@ func (k KeyMsg) String() string {
 		return "right"
 	case KeyLeft:
 		return "left"
+	case KeyPgUp:
+		return "pgup"
+	case KeyPgDown:
+		return "pgdown"
+	case KeyHome:
+		return "home"
+	case KeyEnd:
+		return "end"
+	case KeyDelete:
+		return "delete"
 	case KeyCtrlC:
 		return "ctrl+c"
 	default:
@@ -159,6 +169,17 @@ func (a *adapterModel) Init() []engine.Cmd {
 func (a *adapterModel) Update(msg engine.Msg) engine.UpdateResult {
 	if a.inner == nil {
 		return engine.UpdateResult{}
+	}
+
+	// A batch's commands run on their own, and each message reaches Update.
+	if batch, ok := msg.(BatchMsg); ok {
+		var cmds []engine.Cmd
+		for _, c := range batch {
+			if c != nil {
+				cmds = append(cmds, wrapCmd(c))
+			}
+		}
+		return engine.UpdateResult{Commands: cmds}
 	}
 
 	// Map Limoni runtime input messages to Bubble Tea messages
@@ -202,16 +223,7 @@ func wrapCmd(cmd Cmd) engine.Cmd {
 		if cmd == nil {
 			return nil
 		}
-		res := cmd()
-		if batch, ok := res.(BatchMsg); ok {
-			for _, bCmd := range batch {
-				if bCmd != nil {
-					_ = bCmd()
-				}
-			}
-			return nil
-		}
-		return res
+		return cmd()
 	}
 }
 
@@ -224,6 +236,18 @@ func mapMsg(msg engine.Msg) Msg {
 		switch m.Key.Type {
 		case driver.KeyRune:
 			return KeyMsg{Type: KeyRunes, Runes: []rune{m.Key.Ch}, Alt: m.Key.Alt, Ctrl: m.Key.Ctrl, Shift: m.Key.Shift}
+		case driver.KeySpace:
+			return KeyMsg{Type: KeySpace, Runes: []rune{' '}}
+		case driver.KeyPageUp:
+			return KeyMsg{Type: KeyPgUp}
+		case driver.KeyPageDown:
+			return KeyMsg{Type: KeyPgDown}
+		case driver.KeyHome:
+			return KeyMsg{Type: KeyHome}
+		case driver.KeyEnd:
+			return KeyMsg{Type: KeyEnd}
+		case driver.KeyDelete:
+			return KeyMsg{Type: KeyDelete}
 		case driver.KeyEnter:
 			return KeyMsg{Type: KeyEnter}
 		case driver.KeyBackspace:
