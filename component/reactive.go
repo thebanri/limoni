@@ -56,12 +56,6 @@ func (d *dynamicComponent) HandleEvent(ctx cell.Context, ev *driver.Event) bool 
 	return DispatchEvent(d.resolve(), ctx, ev)
 }
 
-// textRefComponent binds directly to a pointer to a string.
-type textRefComponent struct {
-	ptr   *string
-	style cell.Style
-}
-
 // TextRef creates a dynamic, data-driven text component bound directly to a string variable pointer.
 // On every frame, the text is read directly from the pointer with zero heap allocations.
 //
@@ -72,75 +66,12 @@ type textRefComponent struct {
 //	// Later in an event or goroutine:
 //	status = "Processing..." // view automatically renders the updated value!
 func TextRef(ptr *string, style ...cell.Style) Component {
-	st := cell.NewStyle()
-	if len(style) > 0 {
-		st = style[0]
-	}
-	return &textRefComponent{ptr: ptr, style: st}
-}
-
-func (t *textRefComponent) content() string {
-	if t.ptr == nil {
-		return ""
-	}
-	return *t.ptr
-}
-
-func (t *textRefComponent) Draw(ctx cell.Context, buf *buffer.Buffer) {
-	str := t.content()
-	if str == "" {
-		return
-	}
-	area := ctx.Area
-	finalStyle := ctx.Style.Merge(t.style)
-
-	lines := strings.Split(str, "\n")
-	for row, line := range lines {
-		if uint16(row) >= area.Height {
-			break
+	return TextFn(func() string {
+		if ptr == nil {
+			return ""
 		}
-		col := uint16(0)
-		for _, r := range line {
-			rw := cell.RuneWidth(r)
-			if col+uint16(rw) > area.Width {
-				break
-			}
-			buf.SetCell(area.X+col, area.Y+uint16(row), cell.Cell{
-				Content: r,
-				Style:   finalStyle,
-			})
-			col += uint16(rw)
-		}
-	}
-}
-
-func (t *textRefComponent) LayoutInfo(maxArea cell.Rect) LayoutProps {
-	str := t.content()
-	if str == "" {
-		return LayoutProps{MinWidth: 0, MinHeight: 0, Flex: 0}
-	}
-	lines := strings.Split(str, "\n")
-	var maxW uint16
-	for _, l := range lines {
-		w := uint16(cell.StringWidth(l))
-		if w > maxW {
-			maxW = w
-		}
-	}
-	return LayoutProps{
-		MinWidth:  maxW,
-		MinHeight: uint16(len(lines)),
-		Flex:      0,
-	}
-}
-
-func (t *textRefComponent) SizeHint(maxArea cell.Rect) (uint16, uint16) {
-	props := t.LayoutInfo(maxArea)
-	return props.MinWidth, props.MinHeight
-}
-
-func (t *textRefComponent) HandleEvent(ctx cell.Context, ev *driver.Event) bool {
-	return false
+		return *ptr
+	}, style...)
 }
 
 // textFnComponent evaluates a string getter dynamically on render.
@@ -168,25 +99,19 @@ func (t *textFnComponent) content() string {
 }
 
 func (t *textFnComponent) Draw(ctx cell.Context, buf *buffer.Buffer) {
-	str := t.content()
-	if str == "" {
-		return
-	}
 	area := ctx.Area
 	finalStyle := ctx.Style.Merge(t.style)
-
-	lines := strings.Split(str, "\n")
-	for row, line := range lines {
-		if uint16(row) >= area.Height {
-			break
-		}
+	rest, more := t.content(), true
+	for row := uint16(0); more && row < area.Height; row++ {
+		var line string
+		line, rest, more = strings.Cut(rest, "\n")
 		col := uint16(0)
 		for _, r := range line {
 			rw := cell.RuneWidth(r)
 			if col+uint16(rw) > area.Width {
 				break
 			}
-			buf.SetCell(area.X+col, area.Y+uint16(row), cell.Cell{
+			buf.SetCell(area.X+col, area.Y+row, cell.Cell{
 				Content: r,
 				Style:   finalStyle,
 			})
@@ -196,23 +121,17 @@ func (t *textFnComponent) Draw(ctx cell.Context, buf *buffer.Buffer) {
 }
 
 func (t *textFnComponent) LayoutInfo(maxArea cell.Rect) LayoutProps {
-	str := t.content()
-	if str == "" {
-		return LayoutProps{MinWidth: 0, MinHeight: 0, Flex: 0}
+	rest := t.content()
+	if rest == "" {
+		return LayoutProps{}
 	}
-	lines := strings.Split(str, "\n")
-	var maxW uint16
-	for _, l := range lines {
-		w := uint16(cell.StringWidth(l))
-		if w > maxW {
-			maxW = w
-		}
+	var maxW, lines uint16
+	for more := true; more; lines++ {
+		var line string
+		line, rest, more = strings.Cut(rest, "\n")
+		maxW = max(maxW, uint16(cell.StringWidth(line)))
 	}
-	return LayoutProps{
-		MinWidth:  maxW,
-		MinHeight: uint16(len(lines)),
-		Flex:      0,
-	}
+	return LayoutProps{MinWidth: maxW, MinHeight: lines}
 }
 
 func (t *textFnComponent) SizeHint(maxArea cell.Rect) (uint16, uint16) {
