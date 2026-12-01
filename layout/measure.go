@@ -22,7 +22,7 @@ type Measure struct {
 	// Baseline is the content baseline measured from the child's top edge.
 	// Zero falls back to the ideal cross-axis size for baseline alignment.
 	Baseline       uint16
-	ShrinkPriority int
+	ShrinkPriority int // not read yet: Arrange shrinks every child alike
 	GrowPriority   int
 	Overflow       OverflowPolicy
 }
@@ -106,7 +106,8 @@ func (m Measure) Normalize(available cell.Rect) Measure {
 
 // Arrange resolves a list of measurements into deterministic child rectangles.
 // Children receive their ideal size first; remaining space is distributed by
-// GrowPriority, while shortages are removed from lowest ShrinkPriority first.
+// GrowPriority; a shortage is taken a cell at a time from each child above
+// its minimum, then from every child, last first, if the minimums do not fit.
 func Arrange(area cell.Rect, measurements []Measure, direction Direction, gap uint16) []cell.Rect {
 	result := make([]cell.Rect, len(measurements))
 	if len(measurements) == 0 {
@@ -244,6 +245,7 @@ func distributeSizes(sizes []uint16, measurements []Measure, available uint16, d
 				weight = len(measurements)
 			}
 			changed := false
+			pool := remaining // each share is of the room at the start of the round
 			for i, m := range measurements {
 				if m.GrowPriority <= 0 || remaining == 0 {
 					continue
@@ -255,7 +257,7 @@ func distributeSizes(sizes []uint16, measurements []Measure, available uint16, d
 				if sizes[i] >= limit {
 					continue
 				}
-				add := uint32(m.GrowPriority) * remaining / uint32(weight)
+				add := min(uint32(m.GrowPriority)*pool/uint32(weight), remaining)
 				if add == 0 {
 					add = 1
 				}
