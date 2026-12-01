@@ -812,7 +812,7 @@ func (t Table) Draw(ctx cell.Context, buf *buffer.Buffer) {
 					clipLeftSep := ctx.Area.X
 					clipRightSep := ctx.Area.X + ctx.Area.Width
 					if sticky > 0 {
-						if i+1 < sticky {
+						if i < sticky { // the separator right of a sticky column is part of stickyWidth
 							clipRightSep = ctx.Area.X + stickyWidth
 						} else {
 							clipLeftSep = ctx.Area.X + stickyWidth
@@ -1010,7 +1010,7 @@ func (t Table) registerResizeHandlers(ctx cell.Context, widths []uint16, colsCou
 		clipLeftSep := ctx.Area.X
 		clipRightSep := ctx.Area.X + ctx.Area.Width
 		if sticky > 0 {
-			if i+1 < sticky {
+			if i < sticky {
 				clipRightSep = ctx.Area.X + stickyWidth
 			} else {
 				clipLeftSep = ctx.Area.X + stickyWidth
@@ -1182,7 +1182,7 @@ func (t Table) drawSpanRow(
 					clipLeftSep := ctx.Area.X
 					clipRightSep := ctx.Area.X + ctx.Area.Width
 					if sticky > 0 {
-						if colIdx+1 < sticky {
+						if colIdx < sticky {
 							clipRightSep = ctx.Area.X + stickyWidth
 						} else {
 							clipLeftSep = ctx.Area.X + stickyWidth
@@ -1256,7 +1256,7 @@ func (t Table) drawSpanRow(
 			clipLeftSep := ctx.Area.X
 			clipRightSep := ctx.Area.X + ctx.Area.Width
 			if sticky > 0 {
-				if colIdx+1 < sticky {
+				if colIdx < sticky {
 					clipRightSep = ctx.Area.X + stickyWidth
 				} else {
 					clipLeftSep = ctx.Area.X + stickyWidth
