@@ -8,6 +8,13 @@ a patch bump (`v0.x.y`) does not.
 
 ## [Unreleased]
 
+### Fixed
+
+- `BarChart` with `ShowValues` draws a vertical bar's value above its
+  partial top block. The value went on the block's own row and the block
+  was drawn over it, so a bar that ended part-way through a row showed no
+  value, or only the end of a long one (`1234` read `▄▄▄4`).
+
 ## [v0.17.0] — 2026-11-26
 
 ### Breaking
