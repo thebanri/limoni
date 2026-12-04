@@ -1,12 +1,16 @@
 package widgets
 
 import (
+	"github.com/thebanri/limoni/core/accessibility"
 	"github.com/thebanri/limoni/core/buffer"
 	"github.com/thebanri/limoni/core/cell"
 )
 
 type Sparkline struct {
-	// ID is the widget's focus ID.
+	// ID is the widget's focus ID, and names it in the semantic tree. With
+	// one, the node's value is the latest value as text; building it costs
+	// one allocation per frame. Without one, the node has no value and
+	// drawing allocates nothing.
 	ID string
 	// Data is the series of numbers to draw.
 	Data []float64
@@ -119,4 +123,15 @@ func (s Sparkline) Draw(ctx cell.Context, buf *buffer.Buffer) {
 
 func (s Sparkline) SizeHint(maxArea cell.Rect) (width, height uint16) {
 	return maxArea.Width, maxArea.Height
+}
+
+// AccessibilityNode describes the sparkline as an image: with an ID, its
+// latest value, the rightmost bar.
+func (s Sparkline) AccessibilityNode(bounds cell.Rect, focused bool) accessibility.Node {
+	node := chartNode(s.ID, "Sparkline", bounds, focused)
+	if s.ID != "" && len(s.Data) > 0 {
+		var num [32]byte
+		node.Value = string(appendChartValue(num[:0], s.Data[len(s.Data)-1]))
+	}
+	return node
 }

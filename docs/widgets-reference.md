@@ -231,7 +231,7 @@ f.RenderWidget(widgets.LineGauge{Ratio: 0.42, Label: "Upload"}, row) // Upload �
 ---
 
 ### `BarChart`, `LineChart`, `PieChart` & `Sparkline`
-High-resolution ASCII and TrueColor charts:
+High-resolution ASCII and TrueColor charts. With an `ID`, a chart is an image in the semantic tree whose value is its data as text — each bar's value, each slice's share, each series' latest value — so a screen reader, `uitest` or an agent can read what it shows:
 
 ```go
 // Bar Chart

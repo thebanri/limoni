@@ -8,6 +8,18 @@ a patch bump (`v0.x.y`) does not.
 
 ## [Unreleased]
 
+### Added
+
+- `BarChart`, `LineChart`, `PieChart` and `Sparkline` are in the semantic
+  tree, as images labelled by kind ("Bar chart", …). With an ID, the node's
+  value is the data as text: `cpu 42, mem 63.5` for the bars (through
+  `ValueFormatter` when it is set), each slice's share for a pie
+  (`a 75.0%, b 25.0%`), and each series' latest value for a line chart or a
+  sparkline. A screen reader or an agent could not read them before, and a
+  `Sparkline` with an ID took focus without a node, so Tab moved to a widget
+  the tree did not have. Building the value is one allocation per frame;
+  without an ID a chart allocates nothing, as before.
+
 ### Changed
 
 - `Label` and `Paragraph` draw in the frame's theme (#97). Text whose style
@@ -29,6 +41,8 @@ a patch bump (`v0.x.y`) does not.
   measuring each as one, as rich `Text` does. It went rune by rune, so at
   four columns `👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧` came out as five lines of broken emoji,
   and at three columns each flag was split into its two letters.
+- `BarChart` draws a value a hair under a whole number as that number:
+  2.99999 was truncated to 2.
 
 ## [v0.17.0] — 2026-11-26
 
