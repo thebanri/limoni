@@ -9,6 +9,8 @@ import (
 )
 
 // Label is a lightweight stateless widget for rendering single- or multi-line text.
+// When Style sets no foreground, the text takes the colour a parent passes
+// down, and the frame theme's text role where there is none.
 type Label struct {
 	Text  string
 	Style cell.Style
@@ -32,18 +34,18 @@ func (l Label) Draw(ctx cell.Context, buf *buffer.Buffer) {
 		return
 	}
 
-	mergedStyle := ctx.Style.Merge(l.Style)
+	mergedStyle := textStyle(ctx, l.Style)
 	bg := mergedStyle.Bg
 	if bg.Type() == cell.ColorDefault && ctx.Style.Bg.Type() != cell.ColorDefault {
 		bg = ctx.Style.Bg
 	}
 
-	lines := strings.Split(l.Text, "\n")
-	for i, line := range lines {
-		if uint16(i) >= area.Height {
-			break
-		}
-		currY := area.Y + uint16(i)
+	// Line by line in place: strings.Split allocated a slice every frame.
+	rows := uint16(0)
+	for rest, more := l.Text, true; more && rows < area.Height; rows++ {
+		var line string
+		line, rest, more = strings.Cut(rest, "\n")
+		currY := area.Y + rows
 		written := buf.SetStringWithin(area.X, currY, line, mergedStyle, area.Width)
 		if bg.Type() != cell.ColorDefault {
 			for x := area.X + written; x < area.X+area.Width; x++ {
@@ -55,8 +57,8 @@ func (l Label) Draw(ctx cell.Context, buf *buffer.Buffer) {
 		}
 	}
 	if bg.Type() != cell.ColorDefault {
-		for i := len(lines); uint16(i) < area.Height; i++ {
-			currY := area.Y + uint16(i)
+		for i := rows; i < area.Height; i++ {
+			currY := area.Y + i
 			for x := area.X; x < area.X+area.Width; x++ {
 				if c := buf.Get(x, currY); c != nil {
 					c.Content = ' '
@@ -98,4 +100,14 @@ func (l Label) Measure(maxArea cell.Rect) layout.Measure {
 		MaxHeight:   maxArea.Height,
 		Overflow:    layout.OverflowClip,
 	}
+}
+
+// textStyle is the style Label and Paragraph draw their text in: style over
+// the parent's, and when style sets no foreground, the frame theme's text
+// role beneath both, so that a colour the parent passes down still wins.
+func textStyle(ctx cell.Context, style cell.Style) cell.Style {
+	if style.Fg.Type() == cell.ColorDefault && ctx.ThemeStyle != nil {
+		return ctx.ThemeStyle("text").Merge(ctx.Style).Merge(style)
+	}
+	return ctx.Style.Merge(style)
 }

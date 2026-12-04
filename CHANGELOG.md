@@ -8,6 +8,17 @@ a patch bump (`v0.x.y`) does not.
 
 ## [Unreleased]
 
+### Changed
+
+- `Label` and `Paragraph` draw in the frame's theme (#97). Text whose style
+  sets no foreground takes the theme's `text` role, beneath the colour a
+  parent passes down, so a label inside a coloured block keeps the block's
+  colour. A focused paragraph with neither `Style` nor `FocusedStyle` set
+  takes the `focus` role, as `Button` and the text inputs do. An explicit
+  style still wins, and without a theme both draw as before. `Label.Draw`
+  no longer splits its text into a new slice every frame, so it allocates
+  nothing where it allocated once.
+
 ### Fixed
 
 - `BarChart` with `ShowValues` draws a vertical bar's value above its
