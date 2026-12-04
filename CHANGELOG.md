@@ -14,6 +14,10 @@ a patch bump (`v0.x.y`) does not.
   partial top block. The value went on the block's own row and the block
   was drawn over it, so a bar that ended part-way through a row showed no
   value, or only the end of a long one (`1234` read `▄▄▄4`).
+- `Paragraph` cuts a word too long for its line between grapheme clusters,
+  measuring each as one, as rich `Text` does. It went rune by rune, so at
+  four columns `👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧` came out as five lines of broken emoji,
+  and at three columns each flag was split into its two letters.
 
 ## [v0.17.0] — 2026-11-26
 

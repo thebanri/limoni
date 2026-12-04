@@ -100,3 +100,43 @@ func TestParagraphSizeHint(t *testing.T) {
 		t.Fatalf("measure = %+v", m)
 	}
 }
+
+// A word too long for the line is cut between grapheme clusters, each
+// measured as one: a family emoji or a flag stays whole and takes two
+// columns, and an accent written as a combining mark stays on its letter.
+// Cutting rune by rune broke three family emoji into five lines of pieces
+// and fit one flag on a line with room for two.
+func TestParagraphWrapKeepsClusters(t *testing.T) {
+	family := "\U0001F468\u200D\U0001F469\u200D\U0001F467"
+	flag := "\U0001F1F9\U0001F1F7"
+	accent := "e\u0301"
+	for _, tc := range []struct {
+		name  string
+		text  string
+		width uint16
+		want  []string
+	}{
+		{"family", family + family + family, 4, []string{family + family, family}},
+		{"after a word", "go " + family + family + family, 4, []string{"go", family + family, family}},
+		{"wider than the line", family + family, 1, []string{family, family}},
+		{"flags", flag + flag + flag, 4, []string{flag + flag, flag}},
+		{"flags, odd width", flag + flag + flag, 3, []string{flag, flag, flag}},
+		{"combining accents", accent + accent + accent + accent, 3, []string{accent + accent + accent, accent}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := wrapText(tc.text, tc.width)
+			if len(got) != len(tc.want) {
+				t.Fatalf("lines %q, want %q", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("lines %q, want %q", got, tc.want)
+				}
+			}
+			p := NewParagraph(tc.text)
+			if w, h := p.SizeHint(cell.NewRect(0, 0, tc.width, 10)); h != uint16(len(tc.want)) || w > tc.width {
+				t.Errorf("size at %d columns: %dx%d, want %d rows within the width", tc.width, w, h, len(tc.want))
+			}
+		})
+	}
+}

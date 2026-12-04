@@ -2,8 +2,6 @@ package widgets
 
 import (
 	"github.com/thebanri/limoni/core/accessibility"
-	"strings"
-
 	"github.com/thebanri/limoni/core/buffer"
 	"github.com/thebanri/limoni/core/cell"
 	"github.com/thebanri/limoni/layout"
@@ -252,26 +250,29 @@ func wrapText(text string, width uint16) []string {
 	return wrappedLines
 }
 
+// breakWord splits a word wider than the line into pieces no wider than
+// width; a single cluster wider than that is a piece of its own. It cuts
+// between grapheme clusters and measures each as a unit: going rune by rune
+// split a flag or an emoji sequence across lines and counted 👨‍👩‍👧 as six
+// columns.
 func breakWord(word string, width int) []string {
 	if width <= 0 {
 		return nil
 	}
 	var chunks []string
-	var current strings.Builder
-	currentW := 0
-
-	for _, r := range word {
-		rw := cell.RuneWidth(r)
-		if currentW+rw > width && current.Len() > 0 {
-			chunks = append(chunks, current.String())
-			current.Reset()
-			currentW = 0
+	start, end, currentW := 0, 0, 0
+	for rest := word; rest != ""; {
+		cluster, w, next := cell.NextCluster(rest)
+		if currentW+w > width && end > start {
+			chunks = append(chunks, word[start:end])
+			start, currentW = end, 0
 		}
-		current.WriteRune(r)
-		currentW += rw
+		end += len(cluster)
+		currentW += w
+		rest = next
 	}
-	if current.Len() > 0 {
-		chunks = append(chunks, current.String())
+	if end > start {
+		chunks = append(chunks, word[start:end])
 	}
 	return chunks
 }
