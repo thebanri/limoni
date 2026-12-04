@@ -74,3 +74,41 @@ func TestBarChartDrawsTheLowestEighth(t *testing.T) {
 		t.Errorf("a bar an eighth of a cell high drew %q, want ▁", got)
 	}
 }
+
+// With ShowValues, a bar's value sits on the row above its top cell. When
+// the top is a partial block, that is the row above the block: the value
+// used to go on the block's own row, and the block was drawn over it, so
+// most bars showed no value at all.
+func TestBarChartValuesSitAboveTheirBars(t *testing.T) {
+	// Six rows: one for values, four of bars, one of labels. A 3-wide bar
+	// starts at column 1, so a one-character value is centred on column 2.
+	for _, tc := range []struct {
+		name     string
+		value    float64
+		valueRow uint16
+		valueX   uint16
+		text     string
+		top      rune // the bar's top cell, on the row under the value
+	}{
+		{"partial top", 3, 2, 2, "3", '▁'},
+		{"partial top in the highest row", 9.5, 0, 1, "9.5", '▆'},
+		{"full rows only", 5, 2, 2, "5", '█'},
+		{"full bar", 10, 0, 1, "10", '█'},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := buffer.NewBuffer(cell.NewRect(0, 0, 8, 6))
+			chart := BarChart{Data: []BarData{{Label: "a", Value: tc.value}}, Max: 10, BarWidth: 3, ShowValues: true}
+			chart.Draw(cell.NewContext(buf.Area, cell.Style{}), buf)
+			for i, want := range tc.text {
+				if got := buf.Get(tc.valueX+uint16(i), tc.valueRow).Content; got != want {
+					t.Fatalf("value cell %d on row %d = %q, want %q\n%s", i, tc.valueRow, got, want, buf.Snapshot())
+				}
+			}
+			for x := uint16(1); x <= 3; x++ {
+				if got := buf.Get(x, tc.valueRow+1).Content; got != tc.top {
+					t.Fatalf("bar top at column %d = %q, want %q\n%s", x, got, tc.top, buf.Snapshot())
+				}
+			}
+		})
+	}
+}

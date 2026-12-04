@@ -151,12 +151,18 @@ func (bc BarChart) Draw(ctx cell.Context, buf *buffer.Buffer) {
 				barColor = defaultColor
 			}
 			barStyle := cell.Style{Fg: barColor, Bg: baseStyle.Bg}
+			partial := subIndex > 0 && fullRows < chartHeight
 
-			// Value label above bar
+			// Value label above bar, and above its partial top when it has
+			// one: on the partial's own row, the block was drawn over it.
 			if bc.ShowValues && fullRows <= chartHeight {
 				valText := formatter(bar.Value)
 				valX := cursorX + uint16((barWidth-cell.StringWidth(valText))/2)
-				valY := area.Y + uint16(chartHeight-fullRows)
+				valRow := chartHeight - fullRows
+				if partial {
+					valRow--
+				}
+				valY := area.Y + uint16(valRow)
 				if valY >= area.Y {
 					buf.SetString(valX, valY, valText, labelStyle)
 				}
@@ -174,7 +180,7 @@ func (bc BarChart) Draw(ctx cell.Context, buf *buffer.Buffer) {
 			}
 
 			// Partial top character
-			if subIndex > 0 && fullRows < chartHeight {
+			if partial {
 				py := area.Y + uint16(chartHeight-1-fullRows)
 				if bc.ShowValues {
 					py++
