@@ -31,6 +31,14 @@ reader, however well it renders. Covered today:
 | `ProgressBar` | `RoleProgress` | completion |
 | `ColorPicker` | — | selected colour |
 | `Paragraph` | `RoleGeneric` | its text, which is otherwise unannounced |
+| `BarChart` / `PieChart` | `RoleImage` | with an `ID`: each bar's value, or each slice's share |
+| `LineChart` / `Sparkline` | `RoleImage` | with an `ID`: each series' latest value |
+
+A chart is drawn in block and Braille characters that a reader cannot make
+sense of, so with an `ID` its value is the data as text: `cpu 42, mem 63` for
+a bar chart, `api 75.0%, db 25.0%` for a pie. Building that text is one
+allocation per frame; a chart without an `ID` is in the tree by kind alone
+and allocates nothing.
 
 `widgets.Accessible` is the escape hatch: embed it to describe any widget that
 has no node of its own. `Table` and `List` deliberately describe the *selected*

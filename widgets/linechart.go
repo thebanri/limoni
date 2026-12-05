@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/thebanri/limoni/core/accessibility"
 	"github.com/thebanri/limoni/core/buffer"
 	"github.com/thebanri/limoni/core/cell"
 )
@@ -19,6 +20,10 @@ type LineDataset struct {
 
 // LineChart renders smooth Braille-based multi-series line graphs with labeled axes.
 type LineChart struct {
+	// ID names the chart in the semantic tree. With one, the node's value
+	// is each series' latest value as text; building it costs one
+	// allocation per frame. Without one, the node has no value and drawing
+	// allocates nothing.
 	ID         string
 	Datasets   []LineDataset
 	MinY       float64
@@ -207,6 +212,37 @@ func (lc LineChart) Draw(ctx cell.Context, buf *buffer.Buffer) {
 // SizeHint returns preferred dimensions for LineChart.
 func (lc LineChart) SizeHint(maxArea cell.Rect) (uint16, uint16) {
 	return maxArea.Width, maxArea.Height
+}
+
+// AccessibilityNode describes the chart as an image: with an ID, each series
+// by name and its latest value, the right end of its line, separated by
+// commas. A series without data is left out.
+func (lc LineChart) AccessibilityNode(bounds cell.Rect, focused bool) accessibility.Node {
+	node := chartNode(lc.ID, "Line chart", bounds, focused)
+	if lc.ID == "" {
+		return node
+	}
+	size := 0
+	for _, ds := range lc.Datasets {
+		if len(ds.Data) > 0 {
+			size += len(ds.Name) + chartItemRoom
+		}
+	}
+	if size == 0 {
+		return node
+	}
+	var t chartText
+	t.Grow(size)
+	var num [32]byte
+	for _, ds := range lc.Datasets {
+		if len(ds.Data) == 0 {
+			continue
+		}
+		t.next(ds.Name)
+		t.Write(appendChartValue(num[:0], ds.Data[len(ds.Data)-1]))
+	}
+	node.Value = t.String()
+	return node
 }
 
 // setAxisNumber draws v the way fmt's "%5.1f" would, from a stack buffer:

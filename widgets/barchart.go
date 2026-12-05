@@ -1,9 +1,11 @@
 package widgets
 
 import (
-	"fmt"
 	"math"
+	"strconv"
+	"strings"
 
+	"github.com/thebanri/limoni/core/accessibility"
 	"github.com/thebanri/limoni/core/buffer"
 	"github.com/thebanri/limoni/core/cell"
 )
@@ -25,6 +27,10 @@ type BarData struct {
 
 // BarChart renders vertical and horizontal bar charts with customizable symbols and labels.
 type BarChart struct {
+	// ID names the chart in the semantic tree. With one, the node's value
+	// is the chart's data as text, so a screen reader or an agent can read
+	// what the bars show; building it costs one allocation per frame.
+	// Without one, the node has no value and drawing allocates nothing.
 	ID             string
 	Data           []BarData
 	Direction      BarChartDirection
@@ -95,10 +101,8 @@ func (bc BarChart) Draw(ctx cell.Context, buf *buffer.Buffer) {
 	formatter := bc.ValueFormatter
 	if formatter == nil {
 		formatter = func(v float64) string {
-			if math.Abs(v-math.Round(v)) < 1e-4 {
-				return fmt.Sprintf("%d", int(v))
-			}
-			return fmt.Sprintf("%.1f", v)
+			var tmp [32]byte
+			return string(appendChartValue(tmp[:0], v))
 		}
 	}
 
@@ -273,4 +277,70 @@ func (bc BarChart) SizeHint(maxArea cell.Rect) (uint16, uint16) {
 		h = maxArea.Height
 	}
 	return maxArea.Width, h
+}
+
+// AccessibilityNode describes the chart as an image: with an ID, its bars as
+// text, "label value" each, separated by commas. A value reads as the chart
+// draws it with ShowValues, through ValueFormatter when one is set.
+func (bc BarChart) AccessibilityNode(bounds cell.Rect, focused bool) accessibility.Node {
+	node := chartNode(bc.ID, "Bar chart", bounds, focused)
+	if bc.ID == "" || len(bc.Data) == 0 {
+		return node
+	}
+	var t chartText
+	size := 0
+	for _, bar := range bc.Data {
+		size += len(bar.Label) + chartItemRoom
+	}
+	t.Grow(size)
+	var num [32]byte
+	for _, bar := range bc.Data {
+		t.next(bar.Label)
+		if bc.ValueFormatter != nil {
+			t.WriteString(bc.ValueFormatter(bar.Value))
+		} else {
+			t.Write(appendChartValue(num[:0], bar.Value))
+		}
+	}
+	node.Value = t.String()
+	return node
+}
+
+// appendChartValue appends v as the charts write a value: a whole number
+// without decimals, anything else to one decimal place.
+func appendChartValue(dst []byte, v float64) []byte {
+	if r := math.Round(v); math.Abs(v-r) < 1e-4 && math.Abs(r) < 1<<63 {
+		return strconv.AppendInt(dst, int64(r), 10)
+	}
+	return strconv.AppendFloat(dst, v, 'f', 1, 64)
+}
+
+// chartNode is where every chart's node starts: an image named after the
+// kind of chart, the way Viewer3D describes its model.
+func chartNode(id, label string, bounds cell.Rect, focused bool) accessibility.Node {
+	node := accessibility.Node{ID: id, Role: accessibility.RoleImage, Label: label, Bounds: bounds}
+	if focused {
+		node.State |= accessibility.StateFocused
+	}
+	return node
+}
+
+// chartItemRoom is what a chart reserves for an item's value in its node,
+// on top of the label: the separator, a space, and the longest number
+// appendChartValue writes for a value below 10^15.
+const chartItemRoom = len(", ") + len(" ") + 20
+
+// chartText builds a chart node's value, one item after another.
+type chartText struct{ strings.Builder }
+
+// next starts an item: a comma after the item before, then the label and a
+// space, for the value the caller writes after it.
+func (t *chartText) next(label string) {
+	if t.Len() > 0 {
+		t.WriteString(", ")
+	}
+	if label != "" {
+		t.WriteString(label)
+		t.WriteByte(' ')
+	}
 }

@@ -3,7 +3,9 @@ package widgets
 import (
 	"fmt"
 	"math"
+	"strconv"
 
+	"github.com/thebanri/limoni/core/accessibility"
 	"github.com/thebanri/limoni/core/buffer"
 	"github.com/thebanri/limoni/core/cell"
 )
@@ -17,6 +19,10 @@ type PieSlice struct {
 
 // PieChart renders pie and donut charts using Braille subpixels and color legends.
 type PieChart struct {
+	// ID names the chart in the semantic tree. With one, the node's value
+	// is each slice's share as text; building it costs one allocation per
+	// frame. Without one, the node has no value and drawing allocates
+	// nothing.
 	ID              string
 	Data            []PieSlice
 	DonutHoleRatio  float64 // 0.0 for solid pie, 0.3 - 0.6 for donut
@@ -175,4 +181,37 @@ func (pc PieChart) Draw(ctx cell.Context, buf *buffer.Buffer) {
 // SizeHint returns the preferred dimensions for PieChart.
 func (pc PieChart) SizeHint(maxArea cell.Rect) (uint16, uint16) {
 	return maxArea.Width, maxArea.Height
+}
+
+// AccessibilityNode describes the chart as an image: with an ID, the slices
+// it draws as text, "label share%" each, separated by commas, the share to
+// one decimal place as the legend shows it. Slices without a positive value
+// are left out, as they are from the picture.
+func (pc PieChart) AccessibilityNode(bounds cell.Rect, focused bool) accessibility.Node {
+	node := chartNode(pc.ID, "Pie chart", bounds, focused)
+	if pc.ID == "" {
+		return node
+	}
+	total, size := 0.0, 0
+	for _, slice := range pc.Data {
+		if slice.Value > 0 {
+			total += slice.Value
+			size += len(slice.Label) + chartItemRoom
+		}
+	}
+	if total <= 0 {
+		return node
+	}
+	var t chartText
+	t.Grow(size)
+	var num [32]byte
+	for _, slice := range pc.Data {
+		if slice.Value <= 0 {
+			continue
+		}
+		t.next(slice.Label)
+		t.Write(append(strconv.AppendFloat(num[:0], slice.Value/total*100, 'f', 1, 64), '%'))
+	}
+	node.Value = t.String()
+	return node
 }
