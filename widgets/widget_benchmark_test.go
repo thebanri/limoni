@@ -51,6 +51,38 @@ func BenchmarkParagraphDraw(b *testing.B) {
 	}
 }
 
+// BenchmarkLabelDraw draws three lines in a themed frame; splitting them
+// allocated a slice every frame.
+func BenchmarkLabelDraw(b *testing.B) {
+	buf, ctx := prepareBenchmarkEnv()
+	theme := DarkTheme()
+	ctx.ThemeStyle = theme.RoleStyle
+	w := NewLabel("Status: ready\nQueue: 3 jobs\nLast run: ok")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		w.Draw(ctx, buf)
+	}
+}
+
+// BenchmarkParagraphDrawTheme draws a focused paragraph in a themed frame,
+// which takes the theme's text and focus roles.
+func BenchmarkParagraphDrawTheme(b *testing.B) {
+	buf, ctx := prepareBenchmarkEnv()
+	theme := DarkTheme()
+	ctx.ThemeStyle = theme.RoleStyle
+	w := Paragraph{
+		ID:   "widget_id",
+		Text: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+		Wrap: true,
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		w.Draw(ctx, buf)
+	}
+}
+
 func BenchmarkTableDraw(b *testing.B) {
 	buf, ctx := prepareBenchmarkEnv()
 	w := Table{

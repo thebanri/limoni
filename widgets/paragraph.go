@@ -9,6 +9,9 @@ import (
 
 // Paragraph shows multi-line text.
 // It supports wrapping the text word by word to the area's bounds (word wrap).
+// When Style sets no foreground, the text takes the colour a parent passes
+// down, and the frame theme's text role where there is none. Focused with
+// neither Style nor FocusedStyle set, it takes the theme's focus role.
 type Paragraph struct {
 	// ID is the widget's focus ID.
 	ID string
@@ -83,9 +86,13 @@ func (p *Paragraph) Draw(ctx cell.Context, buf *buffer.Buffer) {
 		})
 	}
 
-	mergedStyle := ctx.Style.Merge(p.Style)
+	mergedStyle := textStyle(ctx, p.Style)
 	if ctx.IsFocused(p.ID) {
-		mergedStyle = mergedStyle.Merge(p.FocusedStyle)
+		focusedStyle := p.FocusedStyle
+		if focusedStyle == (cell.Style{}) && p.Style == (cell.Style{}) && ctx.ThemeStyle != nil {
+			focusedStyle = ctx.ThemeStyle("focus")
+		}
+		mergedStyle = mergedStyle.Merge(focusedStyle)
 	}
 
 	lines := p.lines(area.Width)
