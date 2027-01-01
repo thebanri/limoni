@@ -100,12 +100,14 @@ func (v VirtualDataView) Draw(ctx cell.Context, buf *buffer.Buffer) {
 			buf.SetStringWithin(ctx.Area.X, ctx.Area.Y+uint16(visualRow)+lineRow, line, rowStyle, ctx.Area.Width)
 		}
 		if perRowClick {
+			// Capturing v here would move the whole view to the heap on every draw.
+			state, onSelect := v.State, v.OnSelect
 			id := item.ID
 			rowIndex := index
 			ctx.RegisterClick(cell.NewRect(ctx.Area.X, ctx.Area.Y+uint16(visualRow), ctx.Area.Width, height), func() {
-				v.State.Select(id)
-				if v.OnSelect != nil {
-					v.OnSelect(rowIndex, item)
+				state.Select(id)
+				if onSelect != nil {
+					onSelect(rowIndex, item)
 				}
 			})
 		}

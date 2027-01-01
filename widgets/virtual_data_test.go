@@ -205,6 +205,18 @@ func TestVirtualDataViewRendersVisibleRows(t *testing.T) {
 	}
 }
 
+func BenchmarkVirtualDataViewDraw(b *testing.B) {
+	view := VirtualDataView{State: NewVirtualDataState(), Source: virtualSource{}}
+	buf := buffer.NewBuffer(cell.NewRect(0, 0, 80, 30))
+	ctx := cell.NewContext(buf.Area, cell.Style{})
+	view.Draw(ctx, buf)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		view.Draw(ctx, buf)
+	}
+}
+
 func TestVirtualDataViewSelectsRowAndReportsIndex(t *testing.T) {
 	state := NewVirtualDataState()
 	selected := -1
