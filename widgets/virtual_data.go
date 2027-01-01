@@ -15,6 +15,11 @@ import (
 var ErrVirtualStale = errors.New("virtual data: stale refresh result")
 var ErrVirtualBusy = errors.New("virtual data: refresh already in progress")
 
+// rowTextCacheLimit bounds rowTextCache to a few screens of rows. When it is
+// reached the cache is cleared, so scrolling a long list does not keep the
+// text of every row it has ever drawn.
+const rowTextCacheLimit = 256
+
 // RowID is a stable identity independent of the row's current index.
 type RowID string
 
@@ -543,6 +548,9 @@ func (s *VirtualDataState) CachedRowText(row Row, offset, sticky int) string {
 		return text
 	}
 	text := virtualRowText(row, offset, sticky)
+	if len(s.rowTextCache) >= rowTextCacheLimit {
+		clear(s.rowTextCache)
+	}
 	s.rowTextCache[row.ID] = text
 	return text
 }

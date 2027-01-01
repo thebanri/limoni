@@ -248,6 +248,22 @@ func TestVirtualRowTextKeepsStickyColumnsDuringHorizontalScroll(t *testing.T) {
 	}
 }
 
+func TestVirtualDataRowTextCacheStaysBounded(t *testing.T) {
+	state := NewVirtualDataState()
+	for i := 0; i < 100000; i++ {
+		row := Row{ID: RowID(fmt.Sprintf("row-%d", i)), Text: fmt.Sprintf("row %d", i)}
+		if got := state.CachedRowText(row, 0, 0); got != row.Text {
+			t.Fatalf("row %d text = %q, want %q", i, got, row.Text)
+		}
+		if len(state.rowTextCache) > rowTextCacheLimit {
+			t.Fatalf("rowTextCache holds %d entries after %d rows, limit %d", len(state.rowTextCache), i+1, rowTextCacheLimit)
+		}
+	}
+	if len(state.rowTextCache) == 0 || len(state.rowTextCache) > rowTextCacheLimit {
+		t.Fatalf("rowTextCache holds %d entries after 100000 rows, want 1 to %d", len(state.rowTextCache), rowTextCacheLimit)
+	}
+}
+
 type variableVirtualSource struct{}
 
 func (variableVirtualSource) RowCount(context.Context) (int, error) { return 3, nil }

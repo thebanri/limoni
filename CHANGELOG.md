@@ -33,6 +33,7 @@ a patch bump (`v0.x.y`) does not.
 
 ### Fixed
 
+- `VirtualDataState` keeps the formatted text of only the rows it may draw again soon: the cache is cleared after 256 rows, so scrolling a long list no longer holds every row it has ever drawn (#153).
 - `BarChart` with `ShowValues` draws a vertical bar's value above its
   partial top block. The value went on the block's own row and the block
   was drawn over it, so a bar that ended part-way through a row showed no
