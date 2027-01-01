@@ -131,16 +131,17 @@ func (b *Buffer) Get(x, y uint16) *cell.Cell {
 	}
 	b.clean = false
 	b.IsDirty = true
-	return &b.Content[y*b.Area.Width+x]
+	return &b.Content[b.index(x, y)]
 }
 
 // CellAt returns a copy of the cell at the specified coordinates without modifying the buffer's dirty state.
 // If coordinates are out of bounds, it returns a zero Cell.
 func (b *Buffer) CellAt(x, y uint16) cell.Cell {
-	if x >= b.Area.Width || y >= b.Area.Height {
+	i := b.index(x, y)
+	if i < 0 {
 		return cell.Cell{}
 	}
-	return b.Content[y*b.Area.Width+x]
+	return b.Content[i]
 }
 
 // clearOrphanWideAround cleans up broken/dangling wide characters or continuation cells
@@ -296,9 +297,10 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 		return 0
 	}
 
-	limitX := x + maxWidth
-	if right := clip.X + clip.Width; limitX > right {
-		limitX = right
+	// Clamp before adding so a generous maxWidth cannot wrap past zero.
+	limitX := clip.X + clip.Width
+	if x < limitX && maxWidth < limitX-x {
+		limitX = x + maxWidth
 	}
 
 	currX := x
@@ -328,7 +330,7 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 			}
 			content, w = cell.ClusterContent(cluster, cw), cw
 		}
-		if currX+uint16(w) > limitX {
+		if uint16(w) > limitX-currX {
 			break // Prevent clipping overflow beyond maxWidth
 		}
 		if currX < clip.X {
@@ -338,7 +340,7 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 
 		b.clearOrphanWideAround(currX, y, w)
 
-		idx := y*b.Area.Width + currX
+		idx := int(y)*int(b.Area.Width) + int(currX)
 		merged := b.Content[idx].Style.Merge(style)
 		if b.Content[idx].Content != content || b.Content[idx].Style != merged {
 			b.Content[idx].Content = content
