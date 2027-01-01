@@ -67,6 +67,7 @@ func TestDetectCapabilitiesDumbTerminalDisablesSync(t *testing.T) {
 		t.Skip("js/wasm does not read the environment")
 	}
 	t.Setenv("TERM", "dumb")
+	t.Setenv("LIMONI_NO_SYNC", "")
 
 	if DetectCapabilities().SyncOutput {
 		t.Fatal("TERM=dumb should disable synchronized output")
@@ -91,6 +92,7 @@ func TestDetectCapabilitiesRespectsNoSyncEscapeHatch(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("js/wasm does not read the environment")
 	}
+	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("LIMONI_NO_SYNC", "1")
 
 	if DetectCapabilities().SyncOutput {

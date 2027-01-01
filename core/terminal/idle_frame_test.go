@@ -14,6 +14,8 @@ import (
 // 960 bytes a second from an idle application at 60 FPS — traffic an SSH
 // session pays for and a wakeup for the terminal every 16ms.
 func TestUnchangedFrameWritesNothing(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("LIMONI_NO_SYNC", "")
 	io := driver.NewMemoryTerminalIO(nil, 40, 10)
 	backend := driver.NewPortableBackend(io)
 	if err := backend.Setup(); err != nil {
