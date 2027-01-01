@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/thebanri/limoni/benchmarks"
 	"github.com/thebanri/limoni/core/buffer"
@@ -17,15 +20,15 @@ import (
 	"github.com/thebanri/limoni/widgets"
 )
 
-type benchmarkVirtualDataSource struct{}
+// benchmarkVirtualDataSource stands for 1,000,000 rows; the ones a run reaches
+// are formatted up front, as in the other runners.
+type benchmarkVirtualDataSource struct{ rows []widgets.Row }
 
-func (benchmarkVirtualDataSource) RowCount(ctx context.Context) (int, error) { return 1000000, nil }
-func (benchmarkVirtualDataSource) RowAt(ctx context.Context, index int) (widgets.Row, error) {
-	return widgets.Row{ID: widgets.RowID(fmt.Sprintf("%d", index)), Text: "benchmark virtual data row"}, nil
+func (benchmarkVirtualDataSource) RowCount(context.Context) (int, error) { return 1000000, nil }
+func (s benchmarkVirtualDataSource) RowAt(_ context.Context, index int) (widgets.Row, error) {
+	return s.rows[index], nil
 }
-func (benchmarkVirtualDataSource) RowID(index int) widgets.RowID {
-	return widgets.RowID(fmt.Sprintf("%d", index))
-}
+func (s benchmarkVirtualDataSource) RowID(index int) widgets.RowID { return s.rows[index].ID }
 
 type benchmarkModel struct{ ready chan struct{} }
 
@@ -53,6 +56,12 @@ func main() {
 	if err := json.Unmarshal(data, &specs); err != nil {
 		panic(err)
 	}
+
+	scene, err := benchmarks.LoadScene(filepath.Join(filepath.Dir(manifestPath), "scene.json"))
+	if err != nil {
+		panic(err)
+	}
+	dumpDir := os.Getenv("BENCH_DUMP") // see benchmarks/runners/screens
 
 	// Ultraviolet emits ECH/REP too, so enabling them here compares the same
 	// class of encoding rather than handicapping one side. Truecolor is pinned
@@ -108,8 +117,6 @@ func main() {
 			area := cell.NewRect(0, 0, spec.Width, spec.Height)
 			front := buffer.NewBuffer(area)
 			back := buffer.NewBuffer(area)
-			front.SetString(0, 0, "Initial frame state", cell.Style{})
-			back.SetString(0, 0, "Initial frame state", cell.Style{})
 			var toggle bool
 			var writeBuf []byte
 			runFn = func() []byte {
@@ -125,15 +132,26 @@ func main() {
 				return writeBuf
 			}
 
-		case "text-heavy-120x40":
+		case "text-heavy-120x40", "unicode-emoji":
 			area := cell.NewRect(0, 0, spec.Width, spec.Height)
 			front := buffer.NewBuffer(area)
 			back := buffer.NewBuffer(area)
-			p := &widgets.Paragraph{Text: "Limoni benchmark ✓ 日本語. Heavy text rendering test for performance analysis.", Wrap: true}
+			lines := scene.Text
+			if spec.Name == "unicode-emoji" {
+				lines = scene.Unicode
+			}
+			var pages [benchmarks.ScenePages]string
+			for p := range pages {
+				pages[p] = strings.Join(benchmarks.ScenePage(lines, p, int(spec.Height)), "\n")
+			}
+			p := &widgets.Paragraph{Wrap: true}
 			focusMgr := terminal.NewFocusManager()
 			frame := terminal.NewFrame(front, focusMgr)
 			var writeBuf []byte
+			step := 0
 			runFn = func() []byte {
+				p.Text = pages[step%len(pages)]
+				step++
 				front.Clear()
 				frame.Reset()
 				frame.RenderWidget(p, area)
@@ -141,18 +159,26 @@ func main() {
 				return writeBuf
 			}
 
-		case "unicode-emoji":
+		case "log-append", "typing":
 			area := cell.NewRect(0, 0, spec.Width, spec.Height)
 			front := buffer.NewBuffer(area)
 			back := buffer.NewBuffer(area)
-			p := &widgets.Paragraph{Text: "Unicode emoji test: 🚀 🍎 🦊 💻 🌟 日本語. Multibyte CJK and complex symbols verification.", Wrap: true}
-			focusMgr := terminal.NewFocusManager()
-			frame := terminal.NewFrame(front, focusMgr)
+			rows := scene.LogRows
+			if spec.Name == "typing" {
+				rows = scene.TypingRows
+			}
+			frames := make([][]string, spec.Iterations+10)
+			for i := range frames {
+				frames[i] = rows(i, int(spec.Height))
+			}
 			var writeBuf []byte
+			step := 0
 			runFn = func() []byte {
 				front.Clear()
-				frame.Reset()
-				frame.RenderWidget(p, area)
+				for y, line := range frames[step%len(frames)] {
+					front.SetString(0, uint16(y), line, cell.Style{})
+				}
+				step++
 				writeBuf, _ = buffer.DiffWithOptions(front, back, writeBuf[:0], diffOpts)
 				return writeBuf
 			}
@@ -195,7 +221,10 @@ func main() {
 			front := buffer.NewBuffer(area)
 			back := buffer.NewBuffer(area)
 			state := widgets.NewVirtualDataState()
-			provider := benchmarkVirtualDataSource{}
+			provider := benchmarkVirtualDataSource{rows: make([]widgets.Row, (spec.Iterations+10)*5+2*int(spec.Height))}
+			for i := range provider.rows {
+				provider.rows[i] = widgets.Row{ID: widgets.RowID(strconv.Itoa(i)), Text: benchmarks.VirtualRow(i)}
+			}
 			viewportHeight := int(spec.Height)
 			_ = state.Refresh(context.Background(), provider, 0, viewportHeight, 2)
 			var offset int
@@ -206,7 +235,7 @@ func main() {
 			runFn = func() []byte {
 				first := (step * 5) % (1000000 - viewportHeight)
 				step++
-				_ = state.Refresh(context.Background(), provider, first, first+viewportHeight, 1)
+				_ = state.Refresh(context.Background(), provider, first, viewportHeight, 1)
 				front.Clear()
 				frame.Reset()
 				frame.RenderWidget(widgets.VirtualDataView{
@@ -247,7 +276,7 @@ func main() {
 			blocks := make([]widgets.Block, 100)
 			for i := range blocks {
 				blocks[i] = widgets.Block{
-					Title:   fmt.Sprintf("Layer %d", i),
+					Title:   fmt.Sprintf("L%d", i),
 					Borders: widgets.BorderAll,
 				}
 			}
@@ -271,6 +300,7 @@ func main() {
 			back := buffer.NewBuffer(area)
 			focusMgr := terminal.NewFocusManager()
 			frame := terminal.NewFrame(front, focusMgr)
+			rows := benchmarks.ScenePage(scene.Unicode, 0, int(spec.Height)+10)
 			var toggle bool
 			var writeBuf []byte
 			runFn = func() []byte {
@@ -282,6 +312,9 @@ func main() {
 					front.Resize(cell.NewRect(0, 0, spec.Width, spec.Height))
 				}
 				toggle = !toggle
+				for y := uint16(0); y < front.Area.Height; y++ {
+					front.SetString(0, y, rows[y], cell.Style{})
+				}
 				writeBuf, _ = buffer.DiffWithOptions(front, back, writeBuf[:0], diffOpts)
 				return writeBuf
 			}
@@ -322,6 +355,16 @@ func main() {
 			}
 		}
 
+		if dumpDir != "" {
+			if err := benchmarks.DumpFrames(dumpDir, "limoni", spec, runFn); err != nil {
+				panic(err)
+			}
+			if teardownFn != nil {
+				teardownFn()
+			}
+			continue
+		}
+
 		// Warmup (10 runs) & Timed (spec.Iterations runs) measurements
 		metrics := benchmarks.MeasureWorkloadWithWarmup(10, spec.Iterations, runFn)
 		if teardownFn != nil {
@@ -329,6 +372,10 @@ func main() {
 		}
 
 		workloads = append(workloads, spec.ReportFor("limoni", metrics))
+	}
+
+	if dumpDir != "" {
+		return
 	}
 
 	report := benchmarks.DashboardReport{

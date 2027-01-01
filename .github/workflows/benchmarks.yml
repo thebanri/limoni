@@ -46,6 +46,18 @@ jobs:
         run: |
           cargo run --release -- ../../../benchmark-results/ratatui.json
 
+      # The ratios compare what it costs to draw a screen, so the screens have
+      # to be the same: each runner's bytes are played into a terminal
+      # emulator and the text compared.
+      - name: Check that the runners draw the same screens
+        run: |
+          export BENCH_DUMP="$RUNNER_TEMP/screens"
+          mkdir -p "$BENCH_DUMP"
+          go run ./benchmarks/runners/limoni
+          go -C benchmarks/runners/ultraviolet run .
+          (cd benchmarks/runners/ratatui && cargo run --release)
+          go -C benchmarks/runners/screens run . "$BENCH_DUMP"
+
       - name: Build comparison dashboard
         run: |
           go run ./benchmarks/runners/dashboard \
@@ -64,10 +76,14 @@ jobs:
 
           echo "=== Extracting baseline from main branch ==="
           git fetch origin main || true
-          if git cat-file -e origin/main:benchmark-results/limoni-baseline.json 2>/dev/null; then
-            git show origin/main:benchmark-results/limoni-baseline.json > benchmark-results/limoni-baseline.json
+          # Main's baseline only says something while main runs the same
+          # workloads; a branch that changes them brings its own.
+          hash=$(sha256sum benchmarks/workloads.json | cut -d' ' -f1)
+          if git show origin/main:benchmark-results/limoni-baseline.json > main-baseline.json 2>/dev/null \
+              && jq -e --arg h "$hash" '.environment.manifest_hash == $h' main-baseline.json >/dev/null; then
+            mv main-baseline.json benchmark-results/limoni-baseline.json
           else
-            echo "No baseline file found on main branch"
+            echo "main has no baseline for these workloads; using this branch's"
           fi
 
           echo "=== Running regression checks ==="
@@ -76,12 +92,15 @@ jobs:
           go run ./benchmarks/runners/compare -baseline benchmark-results/limoni-baseline.json -current benchmark-results/limoni.json
 
           echo "=== Validating JSON Implementation & Workloads with jq ==="
+          count=$(jq length benchmarks/workloads.json)
+          # A workload that writes nothing measures an unchanged frame.
+          jq -e '[.workloads[] | select(.spec.name | IN("empty-frame", "mouse-hit-test", "async-update-burst", "native-image-capability") | not) | select(.summary.BytesPerFrame == 0) | .spec.name] == []' benchmark-results/limoni.json || (echo "a workload writes no bytes" && exit 1)
           jq -e '.implementation == "limoni" and (.workloads | length > 0)' benchmark-results/limoni.json || (cat benchmark-results/limoni.json && exit 1)
           jq -e '.implementation == "bubbletea" and (.workloads | length > 0)' benchmark-results/bubbletea.json || (cat benchmark-results/bubbletea.json && exit 1)
           jq -e '.implementation == "ratatui" and (.workloads | length > 0)' benchmark-results/ratatui.json || (cat benchmark-results/ratatui.json && exit 1)
-          jq -e '[.workloads[].spec.name] | length == 12' benchmark-results/limoni.json || (cat benchmark-results/limoni.json && exit 1)
-          jq -e '[.workloads[].spec.name] | length == 12' benchmark-results/bubbletea.json || (cat benchmark-results/bubbletea.json && exit 1)
-          jq -e '[.workloads[].spec.name] | length == 12' benchmark-results/ratatui.json || (cat benchmark-results/ratatui.json && exit 1)
+          jq -e --argjson n "$count" '[.workloads[].spec.name] | length == $n' benchmark-results/limoni.json || (cat benchmark-results/limoni.json && exit 1)
+          jq -e --argjson n "$count" '[.workloads[].spec.name] | length == $n' benchmark-results/bubbletea.json || (cat benchmark-results/bubbletea.json && exit 1)
+          jq -e --argjson n "$count" '[.workloads[].spec.name] | length == $n' benchmark-results/ratatui.json || (cat benchmark-results/ratatui.json && exit 1)
           jq -e 'all(.workloads[]; .spec.output_mode == "memory" and .spec.color_mode == "truecolor" and .spec.iterations >= 100 and .summary.Frames >= 100)' benchmark-results/limoni.json || (cat benchmark-results/limoni.json && exit 1)
           jq -e 'all(.workloads[]; .spec.output_mode == "memory" and .spec.color_mode == "truecolor" and .spec.iterations >= 100 and .summary.Frames >= 100)' benchmark-results/bubbletea.json || (cat benchmark-results/bubbletea.json && exit 1)
           jq -e 'all(.workloads[]; .spec.output_mode == "memory" and .spec.color_mode == "truecolor" and .spec.iterations >= 100 and .summary.Frames >= 100)' benchmark-results/ratatui.json || (cat benchmark-results/ratatui.json && exit 1)

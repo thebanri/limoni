@@ -31,6 +31,20 @@ a patch bump (`v0.x.y`) does not.
   no longer splits its text into a new slice every frame, so it allocates
   nothing where it allocated once.
 
+- The diff writes fewer bytes when content moves: the space between two
+  changed words is written instead of a cursor address, a longer gap in a row
+  is crossed with `CUF`, and a list whose rows also carry a changing number is
+  scrolled rather than rewritten. A million-row list scrolling five rows a
+  frame: 706 → 257 bytes; a log gaining a line: 119 → 71.
+- On terminals without `REP` the diff no longer looks for runs it may not
+  compress: 10% of a 120×40 screen changed, 57 → 8 µs.
+- `Paragraph` wraps text that changes every frame without allocating, in half
+  the time or less: a 120×40 page made 929 allocations.
+- The cross-framework benchmarks draw the same changing text in every runner,
+  and CI compares the screens. The 3.3×–37× against Ultraviolet is withdrawn;
+  [the methodology](docs/benchmark-methodology.md#withdrawn-3337) says why and
+  has the new numbers.
+
 ### Fixed
 
 - `BarChart` with `ShowValues` draws a vertical bar's value above its
@@ -43,6 +57,17 @@ a patch bump (`v0.x.y`) does not.
   and at three columns each flag was split into its two letters.
 - `BarChart` draws a value a hair under a whole number as that number:
   2.99999 was truncated to 2.
+- Text on screens of more than 65,536 cells (500×150, a small font on a large
+  monitor) landed on the wrong row; the cell index was worked out in 16 bits.
+- A line with an invalid UTF-8 byte or a `\uFFFD` in it was cut there. The byte
+  is drawn as `�` and the rest of the line follows.
+- `graphics.ParseGLB` and `LoadGLTF` return an error, or what could be read,
+  for a model whose counts, offsets or lengths are negative or absurd. Some
+  panicked.
+- `limoni serve` and the browser examples check xterm.js, loaded from a CDN,
+  against a hash.
+- `BenchmarkOneMillionRowVirtualScroll` asked for more rows each iteration and
+  was published at 2.7 ms; it takes 18 µs.
 
 ## [v0.17.1] — 2027-01-02
 

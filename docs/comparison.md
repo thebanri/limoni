@@ -10,17 +10,17 @@
 | **Double Buffering & Diff** | **Dirty-cell diff + adaptive flush, `ECH`/`EL`/`REP`, scroll regions (`DECSTBM` + `SU`/`SD`) and `ICH`/`DCH`**¹ | None (entire strings dumped to stdout) | Cell diff + `ECH`/`REP`/`ICH`/`DCH` + scroll optimization | Double-buffered diff |
 | **Grapheme Clusters** | **UAX #29 clusters, Unicode 17.0, all 766 official break tests pass** + Mode 2027 request; cursor re-anchored after each cluster for terminals without it | `uniseg` | `uniseg` + Mode 2027 negotiation | `unicode-width` |
 | **Capability Detection** | **Runtime queries (XTVERSION, DECRQM, DA1) plus measurement**: REP and grapheme-cluster width are tested by moving the cursor, not inferred from a name. Environment variables are the fallback | Environment / terminfo | Runtime queries (no terminfo) | terminfo / crossterm |
-| **Large Datasets / Tables**| **Virtual paging (1M rows, ~2.6 ms/frame under continuous scroll)** | High GC load on scroll | Improved vs v1 | Rebuilds every row each frame — `Table` owns its row iterator |
+| **Large Datasets / Tables**| **Virtual paging (1M rows, ~18 µs/frame under continuous scroll)** | High GC load on scroll | Improved vs v1 | Rebuilds every row each frame — `Table` owns its row iterator |
 | **3D & Vector Graphics**| **Built-in 3D (OBJ/STL/PLY/GLB), depth-buffered flat/Lambert/Gouraud/texture shading, drawn as Braille/sextant dots or sent as a picture over kitty/iTerm2/Sixel** | Third-party / custom | Third-party / custom | Addons required |
 | **Accessibility (A11y)** | **Screen-reader & semantic tree built-in** | Limited / Manual | Limited / Manual | Experimental |
 | **External Dependencies** | **2 (`golang.org/x/sys`, `golang.org/x/crypto`)** | ~15 transitive modules | ~15 transitive modules | crates.io graph |
 | **Concurrency Model**  | **Synchronized Model Lifecycle & Event Loops** | Single-threaded TEA loop | Single-threaded TEA loop | Manual thread coordination |
 
-> ¹ The cross-framework runs use scroll regions and `ICH`/`DCH` since #55, as Ultraviolet uses its own. They change no byte count in that suite, whose workloads do not scroll; on a log gaining a line they take an 80×24 frame from 1,189 bytes to 125 (`core/buffer/vt_test.go`). Turning them on in the runner showed that the scroll search taxed every frame, which is fixed; on frames whose content really moves it still costs up to 18 µs ([§2.6](benchmark-methodology.md#26-scroll-regions-and-ichdch-55)).
+> ¹ The cross-framework runs use scroll regions and `ICH`/`DCH` since #55, as Ultraviolet uses its own. On a log gaining a line they take an 80×24 frame from 1,189 bytes to 125 (`core/buffer/vt_test.go`). Turning them on in the runner showed that the scroll search taxed every frame, which is fixed; on frames whose content really moves it still costs up to 18 µs ([§2.6](benchmark-methodology.md#26-scroll-regions-and-ichdch-55)).
 >
 > **On the Bubble Tea v2 column:** the entries are taken from upstream documentation, not from Limoni's own measurements. Charm rebuilt its renderer on [Ultraviolet](https://github.com/charmbracelet/ultraviolet), a cell-based diffing layer, so the architectural gap Limoni originally opened against **v1** does not carry over to **v2** unchanged.
 >
-> Ultraviolet *is* now measured here, and Limoni is 3.3×–37× faster on the comparable render workloads while emitting far fewer bytes per frame ([§2.4](benchmark-methodology.md#24-ultraviolet)). That is **not** a Bubble Tea v2 result: a v2 program also pays for its runtime, message dispatch and view construction, none of which this measures. No runner in this repository links Bubble Tea v2, so treat any performance claim against v2 itself as unproven.
+> Ultraviolet *is* measured here. Limoni takes 3.7× to 13× less time on eight of the nine comparable workloads and 2.4× more on the ninth, a letter typed into a screen of text; byte counts are mostly close ([§2.4](benchmark-methodology.md#24-ultraviolet)). An earlier 3.3×–37× was [withdrawn](benchmark-methodology.md#withdrawn-3337): the two sides drew different screens. That is **not** a Bubble Tea v2 result: a v2 program also pays for its runtime, message dispatch and view construction, none of which this measures. No runner in this repository links Bubble Tea v2, so treat any performance claim against v2 itself as unproven.
 
 ## 🍋 Limoni Composable (Lego UI) vs. 🎀 Charm Lip Gloss **v1**
 
@@ -37,7 +37,7 @@ While **Lip Gloss v1** popularized styling in Go, its string-concatenation archi
 | **Mouse Hit-Testing** | **Automatic spatial bounds & z-index routing** | None (requires manual coordinate mapping) |
 | **Screen Clipping** | **Sub-cell rectangular spatial clipping** | String chopping (causes broken ANSI codes) |
 | **Z-Index & Overlays** | **Hardware-like layer stack & modal trapping** | Line-by-line string splicing (`PlaceOverlay`) |
-| **Rendering Pipeline** | **Double-buffered ANSI diffing (`~14 µs` sparse, `~50 µs` full-screen)** | Full terminal string dump (causes screen flicker) |
+| **Rendering Pipeline** | **Double-buffered ANSI diffing (`~11 µs` sparse, `~62 µs` full-screen)** | Full terminal string dump (causes screen flicker) |
 | **Migration Bridge** | **`compat/bubbletea` fluent style builder** | Native Charm ecosystem standard |
 
 ### Why Zero-Allocation Architecture Matters:

@@ -484,7 +484,7 @@ func buildProjectTree() []widgets.TreeNode {
 					Icon:     "+ ",
 					Expanded: false,
 					Children: []widgets.TreeNode{
-						{ID: "b_workloads", Label: "workloads.json (12 Workloads)", Icon: "- "},
+						{ID: "b_workloads", Label: "workloads.json (14 Workloads)", Icon: "- "},
 						{ID: "b_compare", Label: "compare (Regression Guard)", Icon: "- "},
 					},
 				},
