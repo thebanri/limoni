@@ -35,7 +35,8 @@ var links = linkTable{byURL: make(map[string]LinkID)}
 // a URL that has been seen before does not allocate, so a widget may call it
 // on the draw path.
 //
-// An empty URL, or one past the table's capacity, returns 0: no link.
+// An empty URL, one holding a control character, or one past the table's
+// capacity returns 0: no link.
 func Link(url string) LinkID {
 	if url == "" {
 		return 0
@@ -46,6 +47,15 @@ func Link(url string) LinkID {
 	links.mu.RUnlock()
 	if ok {
 		return id
+	}
+
+	// The address is written raw inside an OSC 8 sequence and often comes from
+	// text the application did not write. A control character would end the
+	// sequence early and hand the rest to the terminal as commands.
+	for _, r := range url {
+		if r < 0x20 || (r >= 0x7F && r <= 0x9F) {
+			return 0
+		}
 	}
 
 	links.mu.Lock()

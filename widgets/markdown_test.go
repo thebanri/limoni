@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -228,5 +229,20 @@ func TestMarkdownWrapsByCluster(t *testing.T) {
 	}
 	if got := buf.CellAt(3, 0); !cell.IsCluster(got.Content) || cell.ClusterText(got.Content) != "e\u0301" {
 		t.Errorf("the accented e is %q, not one cluster", string(got.Content))
+	}
+}
+
+func TestMarkdownLinkCannotWriteEscapes(t *testing.T) {
+	area := cell.NewRect(0, 0, 80, 4)
+	front, back := buffer.NewBuffer(area), buffer.NewBuffer(area)
+	ctx := cell.NewContext(area, cell.NewStyle())
+	ctx.Hyperlinks = true
+	NewMarkdown("[click](https://x.y/\x1b\\\x1b]52;c;cHduZWQ=\x07)").Draw(ctx, front)
+	out, err := buffer.DiffWithOptions(front, back, nil, buffer.DiffOptions{TrueColor: true, Hyperlinks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("\x1b]52")) || bytes.Contains(out, []byte("\x07")) {
+		t.Errorf("the link's address reached the terminal as commands: %q", out)
 	}
 }

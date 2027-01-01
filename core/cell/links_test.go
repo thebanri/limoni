@@ -92,3 +92,20 @@ func TestLinkLookupIsAllocationFree(t *testing.T) {
 		t.Errorf("Link allocated %v times per lookup; widgets call this while drawing", n)
 	}
 }
+
+func TestLinkRefusesControlCharacters(t *testing.T) {
+	for _, url := range []string{
+		"https://x.y/\x1b\\\x1b]52;c;cHduZWQ=\x07",
+		"https://x.y/\x07",
+		"https://x.y/\u009c\u009b31m",
+		"https://x.y/\x7f",
+		"https://x.y/\n",
+	} {
+		if id := Link(url); id != 0 {
+			t.Errorf("Link(%q) = %d, want 0", url, id)
+		}
+	}
+	if id := Link("https://örnek.com/yol?q=中文"); id == 0 {
+		t.Error("an address outside ASCII was refused")
+	}
+}
