@@ -99,7 +99,7 @@ func TestTheMouseOnTheRaceScreen(t *testing.T) {
 	u.paneW, u.paneH = 40, 6
 	a := fake(t, `seq 1 30`)
 	b := fake(t, `true`)
-	u.racers = []*racer{a, b}
+	u.racers, u.started = []*racer{a, b}, true
 	time.Sleep(500 * time.Millisecond)
 	u.notify, u.wake = func(string, string) {}, func() {}
 	frameOf(t, u) // clicks land on what the last frame drew
@@ -156,7 +156,7 @@ func TestClaudesStopHookSignals(t *testing.T) {
 // and a message goes after a while, giving the help line back.
 func TestButtons(t *testing.T) {
 	u := newUI(t.TempDir(), "", "task", nil)
-	u.racers = []*racer{fake(t, `true`)}
+	u.racers, u.started = []*racer{fake(t, `true`)}, true
 	u.paneW, u.paneH = 60, 10
 	click := func(label string) {
 		t.Helper()
@@ -248,7 +248,7 @@ func TestDraggingSelectsAndCopies(t *testing.T) {
 	var copied string
 	u.copy = func(s string) { copied = s }
 	r := fake(t, `printf 'first line\r\nsecond line\r\n'`)
-	u.racers = []*racer{r}
+	u.racers, u.started = []*racer{r}, true
 	time.Sleep(300 * time.Millisecond)
 
 	at := func(b driver.MouseButton, drag bool, x, y int) driver.MouseEvent {
@@ -328,7 +328,7 @@ func TestAClickOpensALink(t *testing.T) {
 	// 30 columns: the second address runs over the row's end and on, indented.
 	r := fake(t, `printf 'see https://go.dev/doc/.\r\n  x https://example.com/aaaa/b\r\n  bbb/cccc ok\r\n'; sleep 5`)
 	r.resize(30, 6)
-	u.racers = []*racer{r}
+	u.racers, u.started = []*racer{r}, true
 	time.Sleep(300 * time.Millisecond)
 	at := func(b driver.MouseButton, drag bool, x, y int) {
 		u.mouse(driver.MouseEvent{Button: b, Drag: drag, X: uint16(sidebar + 1 + x), Y: uint16(2 + y)})
@@ -403,5 +403,29 @@ func TestNewJobsAndAgentsInARace(t *testing.T) {
 	u.sel = 3
 	if f := strings.Join(frameOf(t, u), "\n"); !strings.Contains(f, "#2 other") {
 		t.Errorf("the cards do not name the jobs:\n%s", f)
+	}
+}
+
+// A character and "repeat it" draw a row of that character, whatever was
+// printed in ASCII before, and however the output is cut into reads.
+func TestRepeatedCharacters(t *testing.T) {
+	const in = "a]\r\n\x1b[2m─\x1b[7b\x1b[22m|\r\n█\x1b[3b \x1b[2bx\x1b[b"
+	for cut := range len(in) {
+		r, e := &racer{}, vt.NewEmulator(20, 4)
+		_, _ = e.Write(r.scan([]byte(in[:cut])))
+		_, _ = e.Write(r.scan([]byte(in[cut:])))
+		var got [3]string
+		for y := range got {
+			for x := range 20 {
+				got[y] += e.CellAt(x, y).Content
+			}
+			got[y] = strings.TrimRight(got[y], " ")
+		}
+		if got != [3]string{"a]", "────────|", "████   xx"} {
+			t.Fatalf("cut at %d: %q", cut, got)
+		}
+	}
+	if n := len((&racer{}).scan([]byte("─\x1b[999999999b"))); n > 4*maxRepeat {
+		t.Errorf("a few bytes became %d", n)
 	}
 }

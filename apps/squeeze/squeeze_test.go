@@ -125,7 +125,7 @@ func TestARacerRunsItsAgentOnATerminal(t *testing.T) {
 	agent := agentDef{Name: "fake", Bin: "sh", Args: func(p, _ string) []string {
 		return []string{"-c", `printf 'task: %s\n' "$1"; read line; printf 'got %s\n' "$line"`, "sh", p}
 	}}
-	r, err := startRacer(agent, "fake", "make it faster", t.TempDir(), "b", 40, 6, func() {})
+	r, err := startRacer(agent, "fake", "make it faster", t.TempDir(), "b", t.TempDir(), 40, 6, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,8 @@ func TestARacerRunsItsAgentOnATerminal(t *testing.T) {
 }
 
 func TestRacerNamesNumberRepeats(t *testing.T) {
-	got := racerNames([]agentDef{{Name: "claude"}, {Name: "agy"}, {Name: "claude"}})
-	if strings.Join(got, ",") != "claude,agy,claude-2" {
+	u := &ui{racers: []*racer{{name: "claude"}, {name: "agy"}}}
+	if got := u.freeName("claude") + "," + u.freeName("codex") + "," + u.freeName("agy", "agy-2"); got != "claude-2,codex,agy-3" {
 		t.Errorf("got %v", got)
 	}
 }
@@ -180,7 +180,7 @@ func TestTheSetupScreenRacesCopies(t *testing.T) {
 	u.input.SetValue("task")
 	u.key(limoni.KeyEvent{Type: limoni.KeyF1})
 	u.begin()
-	if got := strings.Join(racerNames(u.agents), ","); got != "claude,claude-2,agy" {
+	if got := fmt.Sprintf("%d %s %s %s", len(u.agents), u.agents[0].Name, u.agents[1].Name, u.agents[2].Name); got != "3 claude claude agy" {
 		t.Errorf("racers = %s", got)
 	}
 	// No limit: twelve picks race twelve.
@@ -198,7 +198,7 @@ func TestTheSetupScreenRacesCopies(t *testing.T) {
 func TestEverySizeDraws(t *testing.T) {
 	u := newUI(t.TempDir(), "", "task", nil)
 	u.notify, u.wake = func(string, string) {}, func() {}
-	u.racers = []*racer{fake(t, `seq 1 100; sleep 5`)}
+	u.racers, u.started = []*racer{fake(t, `seq 1 100; sleep 5`)}, true
 	for _, mode := range []mode{setupMode, raceMode, compareMode} {
 		u.mode = mode
 		for _, sz := range [][2]uint16{{1, 1}, {12, 5}, {minWidth - 1, 30}, {minWidth, minHeight}, {200, 60}, {80, 24}} {
@@ -221,7 +221,7 @@ func TestTheCardsFollowTheSelection(t *testing.T) {
 	for range 6 {
 		r := fake(t, `sleep 5`)
 		r.name = fmt.Sprintf("r%d", len(u.racers))
-		u.racers = append(u.racers, r)
+		u.racers, u.started = append(u.racers, r), true
 	}
 	u.sel = 5
 	f := frameOf(t, u) // 16 rows: three cards

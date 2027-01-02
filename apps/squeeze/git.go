@@ -74,20 +74,42 @@ func addWorktree(root, path, branch, base string) error {
 // committed to its old branch (kept; `squeeze clean` deletes it) before the
 // worktree is removed and the new one takes its place.
 func reuseWorktree(root, path, branch, base string) error {
-	if _, err := os.Stat(path); err == nil {
-		if _, err := git(path, "add", "--all"); err != nil {
-			return err
-		}
-		if out, _ := git(path, "status", "--porcelain"); strings.TrimSpace(out) != "" {
-			if _, err := git(path, "commit", "--no-verify", "-m", "squeeze: work left in the worktree"); err != nil {
-				return err
-			}
-		}
-		if _, err := git(root, "worktree", "remove", "--force", path); err != nil {
+	if err := vacate(root, path); err != nil {
+		return err
+	}
+	return addWorktree(root, path, branch, base)
+}
+
+// returnWorktree gives path back to the earlier race whose branch it is.
+func returnWorktree(root, path, branch string) error {
+	if _, err := git(root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return errors.New("its branch " + branch + " is gone")
+	}
+	if err := vacate(root, path); err != nil {
+		return err
+	}
+	if _, err := git(root, "worktree", "add", path, branch); err != nil {
+		return err
+	}
+	return linkIgnored(root, path)
+}
+
+// vacate removes the worktree at path, if there is one, once its work is
+// committed to its branch.
+func vacate(root, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	if _, err := git(path, "add", "--all"); err != nil {
+		return err
+	}
+	if out, _ := git(path, "status", "--porcelain"); strings.TrimSpace(out) != "" {
+		if _, err := git(path, "commit", "--no-verify", "-m", "squeeze: work left in the worktree"); err != nil {
 			return err
 		}
 	}
-	return addWorktree(root, path, branch, base)
+	_, err := git(root, "worktree", "remove", "--force", path)
+	return err
 }
 
 // removeWorktree deletes a racer's worktree and its branch, changes and all.

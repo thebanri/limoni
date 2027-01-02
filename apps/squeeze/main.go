@@ -9,6 +9,13 @@
 //	squeeze -check "go test ./..." "fix the flaky test"
 //	squeeze -notes "find the leak"   # the agents share what they learn
 //	squeeze clean                    # remove the worktrees and branches races left
+//
+// Outside a repository, and on Ctrl+O or o, it lists the earlier chats with
+// every agent in every project, and opens one again where it was held.
+// Several workspaces can be open at once, each with a tab and, if you like, a
+// name; w lists them with every earlier one, its agents and its links, and
+// opens one again. On the board (b) agents and chats are linked: what one
+// answers is handed to the next.
 package main
 
 import (
@@ -17,7 +24,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/thebanri/limoni"
 	"github.com/thebanri/limoni/core/driver"
@@ -42,59 +52,104 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := git(cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return errors.New("run squeeze inside a git repository: each agent works in a worktree of it")
+	home, _ := os.UserHomeDir()
+	loadTheme(home)
+	if fs.Arg(0) == "clean" {
+		root, err := git(cwd, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return errors.New("run squeeze clean inside the repository to clean")
+		}
+		unlock, err := lock(strings.TrimSpace(root))
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		return clean(strings.TrimSpace(root))
 	}
-	root = strings.TrimSpace(root)
-	unlock, err := lock(root)
+	racing := fs.NArg() > 0 || *agentList != "" || *checkCmd != "" || *notes
+	sp := &spaces{home: home}
+	defer func() {
+		for _, unlock := range sp.locks {
+			unlock()
+		}
+	}()
+	u, err := sp.openSpace(cwd)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	if fs.Arg(0) == "clean" {
-		return clean(root)
+	if u.root == "" && racing {
+		return errors.New("run squeeze inside a git repository that has a commit: each agent works in a worktree of it")
 	}
-	base, err := git(root, "rev-parse", "HEAD")
-	if err != nil {
-		return errors.New("the repository has no commit yet: the agents' worktrees start from HEAD")
-	}
-
-	agents := installed()
-	if *agentList != "" {
-		if agents, err = parseAgents(*agentList); err != nil {
-			return err
+	if u.root != "" {
+		if *agentList != "" {
+			agents, err := parseAgents(*agentList)
+			if err != nil {
+				return err
+			}
+			u.agents = agents
+			if fs.NArg() == 0 { // picked on the setup screen
+				for i, d := range u.others {
+					u.chosen[i] = 0
+					for _, a := range agents {
+						if a.Name == d.Name {
+							u.chosen[i]++
+						}
+					}
+				}
+			}
+		}
+		u.check, u.notes = *checkCmd, *notes
+		if task := strings.Join(fs.Args(), " "); task != "" {
+			u.prompt, u.jobs, u.mode = task, []string{task}, raceMode
 		}
 	}
-	u := newUI(root, strings.TrimSpace(base), strings.Join(fs.Args(), " "), agents)
-	u.check, u.notes = *checkCmd, *notes
-	u.offer(builtins)
-	u.open = func(url string) {
-		if err := openURL(url); err != nil {
-			u.say("Could not open " + url + ": " + err.Error())
-		} else {
-			u.say("Opened " + url)
-		}
-	}
-	if dirty, _ := git(root, "status", "--porcelain", "--untracked-files=no"); strings.TrimSpace(dirty) != "" {
-		u.say("Your uncommitted changes are not in the agents' worktrees: they start from HEAD.")
-	}
+	return runUI(sp)
+}
 
+// runUI runs the workspaces on the terminal until the user quits, and stops
+// their agents.
+func runUI(sp *spaces) error {
 	term, err := limoni.New()
 	if err != nil {
 		return err
 	}
 	defer term.Close()
 	app := limoni.NewApp(term, limoni.WithCatchCtrlC(true), limoni.WithFPS(2), limoni.WithTitle("squeeze"))
-	u.wake = app.Wakeup
-	u.notify = func(title, body string) { app.Notify(title, body) }
-	u.copy = func(text string) { _ = driver.WriteClipboard(term.Driver(), text) }
-	err = app.Run(context.Background(), u.frame)
-	for _, r := range u.racers {
-		r.stop()
+	sp.adopt = func(u *ui) {
+		u.wake = app.Wakeup
+		u.notify = func(title, body string) {
+			if len(sp.list) > 1 {
+				title += " · " + u.label()
+			}
+			app.Notify(title, body)
+		}
+		u.copy = func(text string) { _ = driver.WriteClipboard(term.Driver(), text) }
+		u.open = func(url string) {
+			if err := openURL(url); err != nil {
+				u.say("Could not open " + url + ": " + err.Error())
+			} else {
+				u.say("Opened " + url)
+			}
+		}
 	}
-	if len(u.racers) > 0 {
-		fmt.Printf("The agents' worktrees are in %s; `squeeze clean` removes them.\n", worktreesDir(root))
+	for _, u := range sp.list {
+		sp.adopt(u)
+	}
+	// A closed terminal stops the agents too: some outlive it, and would
+	// still hold the conversation squeeze opens again the next time.
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
+	defer cancel()
+	err = app.Run(ctx, sp.frame)
+	told := map[string]bool{}
+	for _, u := range sp.list {
+		u.save(time.Now())
+		for _, r := range u.racers {
+			r.stop()
+		}
+		if u.started && !told[u.root] {
+			told[u.root] = true
+			fmt.Printf("The agents' worktrees are in %s; `squeeze clean` removes them.\n", worktreesDir(u.root))
+		}
 	}
 	return err
 }
