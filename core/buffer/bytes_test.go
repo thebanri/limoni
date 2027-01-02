@@ -57,3 +57,21 @@ func TestMoveAfterAnEmojiIsAnAddress(t *testing.T) {
 		t.Errorf("got %q, want %q", out, want)
 	}
 }
+
+// The first change can be near row 9999 even though the cursor has
+// no known position in this frame.
+func TestSparseFirstChangeOnATallScreen(t *testing.T) {
+	const w, h = 2, 10001
+	area := cell.NewRect(0, 0, w, h)
+	front, back := NewBuffer(area), NewBuffer(area)
+	front.SetString(0, h-1, "x", cell.Style{})
+	out, err := Diff(front, back, nil, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := newVT(t, w, h)
+	screen.feed(out)
+	if x, y, ok := screen.matches(front); !ok {
+		t.Fatalf("screen differs at %d,%d after %q", x, y, out)
+	}
+}
