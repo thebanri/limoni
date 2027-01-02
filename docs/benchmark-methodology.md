@@ -29,7 +29,7 @@ Until #164 the `full-redraw-120x40` scene had different colours on each side:
 Limoni drew the default ones, Ratatui indexed ones and Ultraviolet RGB. Limoni's
 377 bytes a frame, and the 8.8× and 3.1× published with v0.18.0, came from that
 scene. The runners now draw the same RGB colours and check them in the emulator;
-Limoni sends 1,036 bytes.
+Limoni sends 1,032 bytes.
 
 ---
 
@@ -151,22 +151,25 @@ the median p50 across the three runs; ± is the full spread,
 
 | Workload | Limoni | Ultraviolet | ratio | Limoni bytes/frame | UV bytes/frame |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `typing` | **3.2 µs ±0%** | 8.1 µs ±3% | 2.5× | 9 | **1** |
-| `hundred-layers` | **88.9 µs ±0%** | 328.9 µs ±1% | 3.7× | **701** | 2214 |
-| `unicode-emoji` | **41.4 µs ±0%** | 204.4 µs ±0% | 4.9× | **2089** | 2505 |
-| `text-heavy-120x40` | **90.4 µs ±0%** | 483.2 µs ±1% | 5.3× | **4969** | 5696 |
-| `virtual-1000000` | **41.8 µs ±0%** | 226.7 µs ±1% | 5.4× | **257** | 262 |
-| `log-append` | **33.1 µs ±0%** | 194.7 µs ±1% | 5.9× | 71 | **48** |
-| `resize` | **35.8 µs ±0%** | 258.9 µs ±0% | 7.2× | **2513** | 3014 |
-| `full-redraw-120x40` | **55.4 µs ±0%** | 480.6 µs ±0% | 8.7× | **1036** | 6303 |
-| `single-cell-update` | **2.1 µs ±0%** | 52.2 µs ±1% | 25.1× | 7 | **3** |
+| `typing` | **3.2 µs ±2%** | 7.8 µs ±1% | 2.4× | 7 | **1** |
+| `hundred-layers` | **91.2 µs ±0%** | 328.6 µs ±0% | 3.6× | **688** | 2214 |
+| `unicode-emoji` | **41.4 µs ±0%** | 205.3 µs ±0% | 5.0× | **2089** | 2505 |
+| `text-heavy-120x40` | **90.0 µs ±1%** | 483.5 µs ±1% | 5.4× | **4969** | 5696 |
+| `virtual-1000000` | **41.6 µs ±1%** | 225.1 µs ±0% | 5.4× | **224** | 262 |
+| `log-append` | **32.7 µs ±0%** | 194.0 µs ±2% | 5.9× | 57 | **48** |
+| `resize` | **35.2 µs ±0%** | 257.8 µs ±0% | 7.3× | **2513** | 3014 |
+| `full-redraw-120x40` | **55.6 µs ±2%** | 482.1 µs ±0% | 8.7× | **1032** | 6303 |
+| `single-cell-update` | **2.1 µs ±1%** | 52.2 µs ±5% | 25.1× | 4 | **3** |
 
 Byte counts were identical across all three runs for every workload and every
 implementation.
 
 **Where Limoni loses.** In bytes, on the three smallest changes: Ultraviolet
 trusts where the last frame left the cursor, and Limoni addresses it again in
-every frame.
+every frame, so that stray output cannot misplace the next one. Since #165 a
+typed letter is 7 bytes, a changed cell 4 and a line added to a log 57; they were
+9, 7 and 71. These are the diff's bytes: a real terminal adds synchronized output
+to frames longer than 128.
 
 **Text that did not change.** `typing` is a screen of text in which one line
 gains a letter. On 2027-01-01 Limoni lost it, 18.8 µs to 7.9 µs: it split all
@@ -186,11 +189,11 @@ Reported by the runner for completeness, never quoted as ratios.
 
 | Workload | Limoni | Ultraviolet | Why |
 | :--- | ---: | ---: | :--- |
-| `table-10000` | 108.4 µs ±0% | 190.1 µs ±1% | Ultraviolet has no table. Limoni draws a grid and moves a selection bar; the other side scrolls plain rows. |
-| `empty-frame` | 0.0 µs ±33% | 0.0 µs ±25% | Both return before doing anything. |
-| `mouse-hit-test` | 0.8 µs ±26% | 52.6 µs ±1% | Limoni has spatial hit-testing; Ultraviolet has none. The figure is a one-line repaint. |
-| `async-update-burst` | 0.2 µs ±19% | 52.7 µs ±1% | Measures Limoni's Elm-runtime dispatch. Ultraviolet has no runtime. |
-| `native-image-capability` | 8.7 µs ±1% | 52.6 µs ±1% | A capability comparison, per [§3](#workload-fairness-caveats). |
+| `table-10000` | 108.9 µs ±0% | 189.6 µs ±1% | Ultraviolet has no table. Limoni draws a grid and moves a selection bar; the other side scrolls plain rows. |
+| `empty-frame` | 0.0 µs ±0% | 0.0 µs ±25% | Both return before doing anything. |
+| `mouse-hit-test` | 0.9 µs ±23% | 52.6 µs ±0% | Limoni has spatial hit-testing; Ultraviolet has none. The figure is a one-line repaint. |
+| `async-update-burst` | 0.1 µs ±14% | 52.9 µs ±3% | Measures Limoni's Elm-runtime dispatch. Ultraviolet has no runtime. |
+| `native-image-capability` | 8.8 µs ±1% | 52.5 µs ±1% | A capability comparison, per [§3](#workload-fairness-caveats). |
 
 #### Withdrawn: 3.3×–37×
 
@@ -280,15 +283,15 @@ full spread.
 
 | Workload | Limoni | Ratatui 0.30.2 | ratio | Limoni bytes/frame | Ratatui bytes/frame |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `hundred-layers` | **88.9 µs ±0%** | 108.6 µs ±1% | 1.2× | **701** | 1010 |
-| `log-append` | **33.1 µs ±0%** | 97.2 µs ±2% | 2.9× | **71** | 1109 |
-| `unicode-emoji` | **41.4 µs ±0%** | 129.5 µs ±1% | 3.1× | **2089** | 3778 |
-| `full-redraw-120x40` | **55.4 µs ±0%** | 175.7 µs ±0% | 3.2× | **1036** | 6388 |
-| `virtual-1000000` | **41.8 µs ±0%** | 138.1 µs ±0% | 3.3× | **257** | 731 |
-| `text-heavy-120x40` | **90.4 µs ±0%** | 326.7 µs ±0% | 3.6× | **4969** | 7635 |
-| `resize` | **35.8 µs ±0%** | 204.6 µs ±1% | 5.7× | **2513** | 7153 |
-| `single-cell-update` | **2.1 µs ±0%** | 16.3 µs ±0% | 7.9× | **7** | 32 |
-| `typing` | **3.2 µs ±0%** | 57.1 µs ±3% | 18.0× | **9** | 34 |
+| `hundred-layers` | **91.2 µs ±0%** | 108.6 µs ±1% | 1.2× | **688** | 1010 |
+| `log-append` | **32.7 µs ±0%** | 96.5 µs ±2% | 3.0× | **57** | 1109 |
+| `unicode-emoji` | **41.4 µs ±0%** | 128.8 µs ±1% | 3.1× | **2089** | 3778 |
+| `full-redraw-120x40` | **55.6 µs ±2%** | 175.7 µs ±1% | 3.2× | **1032** | 6388 |
+| `virtual-1000000` | **41.6 µs ±1%** | 138.6 µs ±1% | 3.3× | **224** | 731 |
+| `text-heavy-120x40` | **90.0 µs ±1%** | 326.6 µs ±0% | 3.6× | **4969** | 7635 |
+| `resize` | **35.2 µs ±0%** | 203.8 µs ±0% | 5.8× | **2513** | 7153 |
+| `single-cell-update` | **2.1 µs ±1%** | 16.4 µs ±0% | 7.9× | **4** | 32 |
+| `typing` | **3.2 µs ±2%** | 57.1 µs ±3% | 17.7× | **7** | 34 |
 
 Ratatui carries a ~15 µs floor on every workload and never emits fewer than 25
 bytes a frame: `Terminal::draw` resets the back buffer and the backend writes
@@ -301,11 +304,11 @@ draws prepared rows.
 
 | Workload | Limoni | Ratatui 0.30.2 | Why |
 | :--- | ---: | ---: | :--- |
-| `table-10000` | 108.4 µs ±0% | 2681.1 µs ±1% | Structural, not like-for-like. Limoni's `Table` holds its rows and redraws the visible window; Ratatui's `Table` takes ownership of a row iterator, so an application rebuilds all 10,000 rows every frame. That is idiomatic Ratatui, not a harness artifact — but it is a different amount of work. |
-| `empty-frame` | 0.0 µs ±33% | 15.0 µs ±0% | Limoni has a clean-frame fast path keyed off a dirty flag; Ratatui rescans the buffer unconditionally. |
-| `mouse-hit-test` | 0.8 µs ±26% | 19.5 µs ±0% | Limoni has spatial hit-testing; Ratatui has none. The Ratatui figure is a one-block repaint. |
-| `async-update-burst` | 0.2 µs ±19% | 15.5 µs ±0% | Measures Limoni's Elm-runtime dispatch. Ratatui has no runtime to exercise. |
-| `native-image-capability` | 8.7 µs ±1% | 20.0 µs ±2% | Limoni ships graphics protocols in-tree; Ratatui requires a third-party crate. |
+| `table-10000` | 108.9 µs ±0% | 2723.3 µs ±2% | Structural, not like-for-like. Limoni's `Table` holds its rows and redraws the visible window; Ratatui's `Table` takes ownership of a row iterator, so an application rebuilds all 10,000 rows every frame. That is idiomatic Ratatui, not a harness artifact — but it is a different amount of work. |
+| `empty-frame` | 0.0 µs ±0% | 15.0 µs ±0% | Limoni has a clean-frame fast path keyed off a dirty flag; Ratatui rescans the buffer unconditionally. |
+| `mouse-hit-test` | 0.9 µs ±23% | 19.5 µs ±0% | Limoni has spatial hit-testing; Ratatui has none. The Ratatui figure is a one-block repaint. |
+| `async-update-burst` | 0.1 µs ±14% | 15.5 µs ±0% | Measures Limoni's Elm-runtime dispatch. Ratatui has no runtime to exercise. |
+| `native-image-capability` | 8.8 µs ±1% | 19.9 µs ±2% | Limoni ships graphics protocols in-tree; Ratatui requires a third-party crate. |
 
 #### What earlier runners got wrong
 
@@ -434,20 +437,20 @@ Three runs per implementation in the same sitting as §2.4 and §2.5:
 
 | Workload | Limoni | Bubble Tea v2.0.9 | ratio | Limoni bytes/frame | v2.0.9 bytes/frame |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `hundred-layers` | **88.9 µs ±0%** | 250.9 µs ±1% | 2.8× | **701** | 2212 |
-| `unicode-emoji` | **41.4 µs ±0%** | 262.7 µs ±2% | 6.4× | **2089** | 2092 |
-| `virtual-1000000` | **41.8 µs ±0%** | 271.0 µs ±2% | 6.5× | 257 | 257 |
-| `text-heavy-120x40` | **90.4 µs ±0%** | 597.4 µs ±2% | 6.6× | **4969** | 5009 |
-| `log-append` | **33.1 µs ±0%** | 235.8 µs ±2% | 7.1× | 71 | **48** |
-| `resize` | **35.8 µs ±0%** | 293.0 µs ±1% | 8.2× | **2513** | 2582 |
-| `full-redraw-120x40` | **55.4 µs ±0%** | 601.7 µs ±0% | 10.9× | **1036** | 6304 |
-| `typing` | **3.2 µs ±0%** | 124.7 µs ±4% | 39.2× | 9 | **1** |
-| `single-cell-update` | **2.1 µs ±0%** | 145.1 µs ±1% | 69.7× | 7 | **3** |
+| `hundred-layers` | **91.2 µs ±0%** | 254.4 µs ±2% | 2.8× | **688** | 2212 |
+| `unicode-emoji` | **41.4 µs ±0%** | 264.1 µs ±1% | 6.4× | **2089** | 2092 |
+| `virtual-1000000` | **41.6 µs ±1%** | 272.6 µs ±1% | 6.6× | **224** | 257 |
+| `text-heavy-120x40` | **90.0 µs ±1%** | 596.3 µs ±3% | 6.6× | **4969** | 5009 |
+| `log-append` | **32.7 µs ±0%** | 234.6 µs ±3% | 7.2× | 57 | **48** |
+| `resize` | **35.2 µs ±0%** | 294.9 µs ±1% | 8.4× | **2513** | 2582 |
+| `full-redraw-120x40` | **55.6 µs ±2%** | 605.5 µs ±1% | 10.9× | **1032** | 6304 |
+| `typing` | **3.2 µs ±2%** | 127.1 µs ±1% | 39.4× | 7 | **1** |
+| `single-cell-update` | **2.1 µs ±1%** | 146.9 µs ±2% | 70.6× | 4 | **3** |
 
 A whole program against a draw and a diff is not the same amount of work: v2
 also delivers a message, calls `Update` and joins the view into a string. The
 harness itself is a small part of it, since a frame that changes nothing takes
-3.5 µs ±6%. v2.0.9 is not the newest release, and nothing here speaks for v2.4.2.
+3.1 µs ±4%. v2.0.9 is not the newest release, and nothing here speaks for v2.4.2.
 
 Bubble Tea sends fewer bytes on the three smallest changes, for the reason given
 in [§2.4](#24-ultraviolet).

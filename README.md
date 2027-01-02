@@ -113,7 +113,7 @@ default, only the same user can connect, and secret fields are never exposed.
 ### 2. Fast where you can feel it
 
 - **Zero heap allocations per frame** for the renderer, every widget's drawing, and the click handling of the common input widgets, enforced in CI, so animations don't stutter from GC pauses. That includes widgets that drag or call your code — Table, Slider, Dialog, TreeView, CommandPalette — once their state is attached. [The details](docs/architecture.md#5-allocation-free-interactive-frames).
-- **Few bytes per frame.** Blank runs become `ECH`/`EL` and repeats become `REP`: filling 120×40 with a new letter and new colours is **1,036 bytes**, and an idle app sends **nothing**. Bytes, not CPU, are what you feel over SSH.
+- **Few bytes per frame.** Blank runs become `ECH`/`EL` and repeats become `REP`: filling 120×40 with a new letter and new colours is **1,032 bytes**, and an idle app sends **nothing**. Bytes, not CPU, are what you feel over SSH.
 - **Virtual tables and lists.** One million rows scroll at ~7 µs a frame, because only visible rows are touched.
 
 | Measured on a Ryzen 5 5600, Go 1.27.5 | Latency | Allocations |
