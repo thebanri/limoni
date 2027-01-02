@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/thebanri/limoni"
@@ -125,6 +126,10 @@ func (u *ui) drawModal(f *limoni.Frame) {
 			body = append(body, modalLine{part, l.style})
 		}
 	}
+	buttons := []btn{no, yes}
+	if u.confirm == "quit" && u.stoppingAt.IsZero() && u.canKeep() {
+		buttons = []btn{no, {"b", "In the background", func() { u.confirm = ""; u.toBackground() }}, yes}
+	}
 	h := len(body) + 4 // frame, a blank line, the buttons
 	scale := ease(u.modalAt, modalOpen)
 	if !u.closingAt.IsZero() {
@@ -159,7 +164,7 @@ func (u *ui) drawModal(f *limoni.Frame) {
 	}
 	by := box.Y + box.Height - 2
 	bx := int(box.X+box.Width) - 1 - modalMargin
-	for _, b := range []btn{no, yes} {
+	for _, b := range buttons {
 		bx -= keyButtonWidth(b) + 3
 		u.keyButton(f, bx, by, b, bg)
 	}
@@ -190,14 +195,29 @@ func (u *ui) modalContent() (title string, accent limoni.Style, lines []modalLin
 		if len(u.all()) == 1 {
 			lines[0].text = "The agent stops."
 		}
+		if u.canKeep() {
+			lines = []modalLine{{"In the background they go on without this window: squeeze in this folder brings them back.", plain}, {"", plain},
+				{"Or quit: " + strings.ToLower(lines[0].text[:1]) + lines[0].text[1:], plain}, lines[1], lines[2], {"F1 can answer this from now on.", dim}}
+		}
 		return "Quit squeeze?", red, lines, btn{"y", "Quit", func() { u.answer(true) }}, btn{"n", "Stay", func() { u.answer(false) }}
 	case u.confirm == "merge":
 		r := u.racers[u.sel]
 		lines = []modalLine{{r.name + "'s changes go into your working tree, staged, not committed.", plain}}
+		if n := len(u.markedFiles(r)); n > 0 {
+			lines[0].text = fmt.Sprintf("Only the %d files marked go into your working tree, staged, not committed.", n)
+		}
 		if st, _, _ := r.chk.result(); st == failed {
 			lines = append(lines, modalLine{"", plain}, modalLine{"✗ It fails the check.", red})
 		}
 		return "Merge " + r.name + "?", yellow, lines, btn{"y", "Merge", func() { u.answer(true) }}, cancel
+	case u.confirm == "conflict":
+		r := u.racers[u.sel]
+		lines = []modalLine{{r.name + " and your newest commit changed the same lines. Nothing was touched.", plain}, {"", plain}}
+		for _, f := range u.clash {
+			lines = append(lines, modalLine{"  " + f, yellow})
+		}
+		lines = append(lines, modalLine{"", plain}, modalLine{r.name + " can merge your commit into its own copy and settle them; then merge it again.", plain})
+		return "They conflict", yellow, lines, btn{"y", "Have " + r.name + " settle it", func() { u.answer(true) }}, cancel
 	case u.confirm == "close":
 		r := u.racers[u.sel]
 		lines = []modalLine{{r.name + " stops, and its card and links go.", plain},

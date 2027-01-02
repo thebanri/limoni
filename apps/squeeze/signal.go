@@ -170,6 +170,8 @@ func (r *racer) endOSC() {
 		switch {
 		case rest == workingMark:
 			r.working()
+		case rest == setupMark:
+			r.setup.Store(false)
 		case rest == promptMark:
 			r.working()
 			r.promptSent()
@@ -247,6 +249,9 @@ func (r *racer) printed() {
 // workingMark is what squeeze's hooks send, as an OSC 9, when the agent
 // starts working again (see claudeHooks, writeAgyHooks).
 const workingMark = "squeeze:working"
+
+// setupMark is what afterSetup's script sends when the setup is over.
+const setupMark = "squeeze:ready"
 
 // working records the agent's own word that it is working.
 func (r *racer) working() {

@@ -31,6 +31,7 @@ type found struct {
 	name, note string
 	key        string // the key that does the same without it
 	act        func()
+	id         string // a chat's
 	theme      *theme // shown while it is picked
 }
 
@@ -54,7 +55,7 @@ func (u *ui) finds(now time.Time) []found {
 	}
 	var agents []found
 	for i, r := range u.racers {
-		mark, st := "●", limoni.Style{Fg: limoni.Hex(r.color)}
+		mark, st := "●", limoni.Style{Fg: tone(r.color)}
 		if u.bin(r, now) == 0 {
 			mark, st = "◐", yellow
 		}
@@ -79,11 +80,12 @@ func (u *ui) finds(now time.Time) []found {
 		can = append(can, act("Workspaces", "all of them, and new ones", "F5", u.openSpaces))
 	}
 	can = append(can, act("Chats", "every old conversation", "F6", u.openChats),
+		act("Settings", "checks, plans, worktrees, notifications, the background", "F1", u.openSettings), act("Keys", "every one of them", "?", u.openKeys),
 		act("Theme", "squeeze's colours; now "+chosenTheme.name, "", u.openThemes), act("Quit", "stops every agent", "", u.askQuit))
 	add(len(can), can)
 	if len(typed) > 2 { // not before they are asked for
 		var looks []found
-		for _, t := range themes {
+		for _, t := range allThemes() {
 			ic := limoni.Style{Fg: mix(t.panel, t.soft, 0.5)}
 			looks = append(looks, found{kind: "Themes", icon: "●", ic: ic, name: t.name, note: t.about, act: func() { u.setTheme(t) }, theme: &t})
 		}
@@ -111,9 +113,16 @@ func (u *ui) finds(now time.Time) []found {
 	var chats []found
 	for _, c := range u.find.chats {
 		chats = append(chats, found{kind: "Old chats", icon: "○", ic: agentColor(c.agent), name: oneLine(c.title),
-			note: c.agent + " · " + tilde(c.dir, u.home) + " · " + ago(c.at, now), act: func() { u.openChat(c) }})
+			note: c.agent + " · " + tilde(c.dir, u.home) + " · " + ago(c.at, now), act: func() { u.openChat(c) }, id: c.id})
 	}
 	add(few, chats)
+	u.look4(typed)
+	for _, h := range u.deepHits(typed) {
+		if !slices.ContainsFunc(out, func(x found) bool { return x.kind == "Old chats" && x.id == h.chat.id }) {
+			out = append(out, found{kind: "Said in old chats", icon: "○", ic: agentColor(h.chat.agent), name: h.text,
+				note: oneLine(h.chat.title) + " · " + ago(h.chat.at, now), act: func() { u.openChat(h.chat) }})
+		}
+	}
 	if typed != "" && u.root != "" && len(u.racers) > 0 {
 		out = append(out, found{kind: "Start", icon: "+", ic: yellow, name: "New job: " + typed, act: func() { u.newJob(); u.input.SetValue(typed) }})
 	}

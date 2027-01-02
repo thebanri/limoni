@@ -129,7 +129,7 @@ func codexChats(dir string) []chat {
 			continue
 		}
 		m, rest := codexMeta(path)
-		c := chat{agent: "codex", id: m.ID, title: names[m.ID], dir: m.Cwd, at: fi.ModTime()}
+		c := chat{agent: "codex", file: path, id: m.ID, title: names[m.ID], dir: m.Cwd, at: fi.ModTime()}
 		for line := range bytes.Lines(rest) {
 			if c.title != "" {
 				break
@@ -280,7 +280,7 @@ func geminiChats(home string) []chat {
 			if err != nil {
 				continue
 			}
-			c := chat{agent: "gemini", dir: root.dir, at: fi.ModTime()}
+			c := chat{agent: "gemini", file: path, dir: root.dir, at: fi.ModTime()}
 			first, main := "", false
 			read := func(data []byte) {
 				for line := range bytes.Lines(data) {

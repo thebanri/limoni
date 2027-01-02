@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,11 +14,8 @@ import (
 // git runs git in dir and returns its output, or an error that carries
 // what git said.
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
 	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Run(); err != nil {
+	if err := runGit(dir, "", &out, &errOut, args); err != nil {
 		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(errOut.String()+" "+err.Error()))
 	}
 	return out.String(), nil
@@ -158,22 +154,6 @@ func versions(dir, base, path string) (before, after string) {
 	before, _ = git(dir, "show", base+":"+path)
 	data, _ := os.ReadFile(filepath.Join(dir, path))
 	return before, string(data)
-}
-
-// merge brings a racer's changes into the main worktree as staged changes,
-// for the user to look over and commit: git merge --squash of the racer's
-// branch, after committing whatever the agent left uncommitted there.
-func merge(root, dir, branch, name string) error {
-	if _, err := git(dir, "add", "--all"); err != nil {
-		return err
-	}
-	if out, _ := git(dir, "status", "--porcelain"); strings.TrimSpace(out) != "" {
-		if _, err := git(dir, "commit", "--no-verify", "-m", "squeeze: "+name); err != nil {
-			return err
-		}
-	}
-	_, err := git(root, "merge", "--squash", branch)
-	return err
 }
 
 // removeBranches deletes every squeeze/* branch, including those of

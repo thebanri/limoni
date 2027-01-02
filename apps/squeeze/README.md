@@ -1,7 +1,8 @@
 # squeeze
 
-Give one coding task to several agents at once — Claude Code, Codex,
-Antigravity (`agy`), opencode, Gemini CLI — and keep the best answer.
+Give one coding task to several agents — Claude Code, Codex, Antigravity
+(`agy`), opencode, Gemini CLI. Race them and keep the best answer, or let one
+lead: it splits the job, gives the parts to the others and puts the work together.
 opencode needs no account: it has free models of its own.
 
 `agy` is started with `--dangerously-skip-permissions` and opencode with
@@ -19,6 +20,8 @@ squeeze -check "go test ./..." "make the export streaming"
 squeeze -check "npm test" "…"  # whatever tells your project's good code from bad
 squeeze                       # write the task and pick the agents on screen
                               # (a click on an agent's card adds one, − takes one away)
+squeeze                       # again in a folder whose agents went to the background: there they are
+squeeze -here                 # … and if another window shows them, take them from it
 squeeze clean                 # remove the worktrees and branches races left
 squeeze                       # outside a git repository: your old chats, from every project
 ```
@@ -41,18 +44,36 @@ squeeze                       # outside a git repository: your old chats, from e
   Ctrl and Shift with arrows, Home and the F keys reach the agent as xterm
   sends them; Ctrl+Backspace and Ctrl+Delete as the keys that delete a word in
   claude and agy. They do in squeeze's own inputs too.
+  `s` shows two agents side by side; a click on either types into it.
+- **Together (`Tab` on the setup screen):** how the agents of a job work.
+  *Race*: each does the whole job alone. *Lead*: the first is told who the
+  others are and answers with a part for each. You see the plan in the inbox:
+  `y` gives the parts out, `n` has it plan again. Each agent starts from the
+  lead's work, in its own worktree; once all have stopped, their work is merged
+  into the lead's worktree and the lead gets their answers, what the check said
+  and what did not merge. It gives out the next parts, or finishes the job
+  itself and says DONE, after 8 rounds at most. *Review*: the first writes, the
+  second reviews, until it says DONE. *Line*: each goes on from the work of the
+  one before. `Ctrl+L` has another agent go first. Nothing reaches your own
+  files before you merge. An arrangement of your own, linked on the board, is
+  kept as a team with `S` there and offered here from then on.
+- **Settings (`F1`, `,`; `Ctrl+S` on the setup screen)** and all keys (`?`):
+  see [below](#settings).
 - **Inbox (`F3`, `i`) and the command bar:** the agents that want something of
   you first. A command one asks leave for (claude, opencode), or gives you to
   run in its answer (a shell code block, or a line that is only a command in
   backquotes), is shown whole. The bar under the race shows it too: `F10`
   or a click copies it, the next time the next one. In the inbox `c` copies it
   and `d` copies it with the `cd` into the agent's folder. Squeeze runs
-  none of them: read it, and paste it in a terminal of your own.
-- **Themes:** a click on `Theme` under the agents, or `F4` and `theme`, lists
-  them: Grape, Coal, Midnight, Forest, Cocoa, Rose, Nord, Gruvbox, and Clear,
+  none of them: read it, and paste it in a terminal of your own. What claude
+  asks leave for, `y` allows, once, and `n` refuses, without opening its
+  chat; `r` writes the agent a line.
+- **Themes:** `F4` and `theme` lists
+  them: Grape, Coal, Midnight, Forest, Cocoa, Rose, Nord, Gruvbox, Paper (dark on light), and Clear,
   which leaves the terminal's own background, see-through if it is. The arrows
   show each on the whole screen, Enter keeps it, for every workspace and the
-  next start. They are all dark; what an agent prints keeps its own colours.
+  next start. What an agent prints keeps its own colours, only darker on
+  Paper. Your own go in the [settings file](#settings).
 - **Search (`F4`, `/`):** agents, actions, workspaces and old chats in one
   box: type words, Enter opens. What was typed becomes a new job with the last line.
 - **Jobs:** `+ New job` (or `n`, or the `+ New job` card under the
@@ -61,9 +82,14 @@ squeeze                       # outside a git repository: your old chats, from e
   job, raced beside the others in the background. Cards name their job
   (`#2 …`) once there is more than one, and the header shows the task of the
   one selected.
-- **Quitting:** `q` (or `Quit` at the top) asks in a box over the dimmed
-  screen; yes stops the agents, shows each one stopping, and the box shrinks
-  shut. Merging and installing ask the same way.
+- **Quitting, and the background:** `q` (or `Quit` at the top) asks: `y`
+  stops the agents, `b` leaves them at work without a window. `squeeze` in the
+  same folder shows them again, as they are. Without a window nothing is drawn:
+  squeeze itself took 0.3% of a core while two agents worked (80 ms in 25 s)
+  and 35 MB; the agents take what they take. Hand-overs, checks and desktop
+  notifications go on, and once no agent has worked for 30 minutes they stop, to
+  open again with `Ctrl+R`. Closing the terminal stops them, unless the
+  settings say otherwise.
 - **Agents not installed** are on the setup screen too, with an
   `install` button: it shows the command and asks first, then installs for
   you alone, under `~/.local` (npm for codex, opencode and gemini, Claude's
@@ -78,6 +104,12 @@ squeeze                       # outside a git repository: your old chats, from e
 - **Check (`-check`):** a shell command run in an agent's worktree each
   time it stops working (and on `t`); ✓ in the sidebar if it exits 0, ✗ if
   not. It is not run again on a worktree it has already checked unchanged.
+  When it fails on changes of the agent's, its output goes back to the agent,
+  up to 3 times a job; the settings change that, 0 turns it off. Give the
+  command there, and it holds for the project from then on.
+- **Tokens:** over a claude's screen, how full its context is and how many
+  tokens it has written, from its transcript. The settings take a limit: past
+  it, nothing more is handed to that agent. The others do not say.
 - **Shared notes (`-notes`):** off by default, since agents that read each
   other drift towards one answer. With it, each agent is told that others
   work on the same task and to write what it learns — tried, worked, dead
@@ -88,10 +120,17 @@ squeeze                       # outside a git repository: your old chats, from e
   are never part of a diff or a merge.
 - **Compare (`c`):** what each agent changed — files, lines added and
   removed, and the diff of each file, highlighted; with `-check`, whether it
-  passes, and `o` shows the check's output.
+  passes, and `o` shows the check's output. `v` puts the same file of another
+  agent beside it. `n`, or a click on a line, sends the agent a note on that place.
 - **Merge (`m`):** the agent you pick has its changes squash-merged into
-  your working tree as staged changes. Nothing is committed for you. An agent
-  that fails the check asks once more.
+  your working tree as staged changes, or only the files marked with `Space`. An
+  agent that fails the check asks once more. It is tried apart first: if it
+  conflicts, or a file it changes has changes of yours, nothing of yours is
+  touched, and the agent can be told to settle the conflict in its own
+  worktree. `u` takes the last merge back. `g` commits what is staged, with a
+  message made of the task for you to change; `p` pushes the agent's branch to
+  origin and opens a pull request with `gh`, after you have seen the title and where it
+  goes; `r` brings your newest commits into the agent's worktree. (git 2.38 or newer.)
 - **Workspaces (`w`, Ctrl+W on the setup and chats screens, or the `+` beside
   the tabs):** every workspace, those open first and then every earlier one,
   each with what was in it — `2 claude · 3 agy    claude → agy` — and beside
@@ -119,7 +158,8 @@ squeeze                       # outside a git repository: your old chats, from e
   ways) — and each time the first ends a turn, its answer is typed into the
   second as a prompt: who it is from, the job, the part you gave that link
   (`e`: "review it, list what is wrong"), the answer, and where the changes
-  are. `g` gives a node a job; `s` sends the last answer again, or for the
+  are. `f` merges the first one's work into the second's worktree each time; `v`
+  hands over only what passes the check. `g` gives a node a job; `s` sends the last answer again, or for the
   first time if the link is new; `p` pauses; `d` unlinks. Every agent can be
   linked, racers and old chats alike, from different folders too. A light runs
   along the rope when an answer is handed over. An agent that runs commands
@@ -131,7 +171,8 @@ squeeze                       # outside a git repository: your old chats, from e
   something, or in which you have a prompt half written.
 - **Chats (`o`, Ctrl+O on the setup screen):** your earlier
   conversations with claude, codex, agy, gemini and opencode, folder by folder, the latest first;
-  type to find one by its title, folder or agent. Alt+1… starts a new one
+  type to find one by its title, folder or agent, and in a moment by what
+  was said in it (claude, codex and gemini). Alt+1… starts a new one
   in the folder picked. Enter opens one again where
   it was held — with the agent's own resume command, in its own
   folder, not a worktree — as a card beside the racers, ready to type into.
@@ -149,6 +190,29 @@ once. A new race commits what an earlier one left uncommitted there to that
 race's branch (`squeeze/<race>/<agent>`) before it reuses the path; `.squeeze/` is listed in
 `.git/info/exclude`, not in your `.gitignore`. They start from `HEAD`:
 uncommitted changes are not in them.
+
+## Settings
+
+`F1` has them all; they are kept in `~/.config/squeeze/settings.json`, and those
+of a project under its path there. Nothing is read from the repository itself:
+a clone cannot bring squeeze a command to run.
+
+- **General:** the theme; what quitting and closing the window do with the agents;
+  after how long the background stops by itself; notifications; the priority of checks.
+- **This project:** the check, and how often a failure goes back; whether a
+  lead's plan waits for you the first time, every time or never; a command to run
+  in each new worktree before its agent starts (`npm ci`), in which case
+  `node_modules` and the like are not linked; the ignored files each worktree
+  gets a copy of (`.env` and `.env.local`); a `PORT` of its own for each agent;
+  shared notes; the token limit.
+- **Teams:** those you kept.
+
+A theme of your own, in the same file:
+
+```json
+{"themes": [{"name": "Sea", "ground": "#0E1A24", "panel": "#152634", "list": "#09131B",
+             "text": "#DCE9F2", "soft": "#8AA3B5", "accent": "#FFD166"}]}
+```
 
 ## Install
 
@@ -172,12 +236,13 @@ Linux and macOS (it needs a pseudo-terminal per agent).
 - opencode installs a package before it first draws, and now and then that
   never ends (1.19.6). Squeeze says that it is starting, and starts it again
   after 45 seconds without a sign.
-- What waited to be handed over when squeeze closed is not remembered, nor is
-  the list of hand-overs; `s`
-  on the board does not know answers from before, either.
-- One race per repository at a time: a second squeeze there would take
-  over the worktrees the first one's agents are working in, so it refuses.
-
+- One race per repository at a time, and one window on it: a second squeeze
+  there says so, and `-here` takes the first one's place.
+- A lead and its agents spend tokens for as many rounds as it takes, up to 8.
+  `p` on the board pauses a link.
+- The background lasts until you log out or the machine restarts; `Ctrl+R`
+  opens the agents again after that. It lives in `~/.local/state/squeeze/run`,
+  which only you can read. Updating squeeze does not change one that is running.
 - Agents that ask whether to trust a new folder ask the first time a
   worktree path is used; answer them from the race screen.
 - Git-ignored `node_modules`, `.venv`, `venv` and `vendor` at the repository
@@ -203,6 +268,7 @@ Linux and macOS (it needs a pseudo-terminal per agent).
   which a long silent think can trigger.
 - The check runs in the worktree as it is when the agent stops, on your
   machine, with your environment: the same command in every worktree at
-  once, so checks that bind a fixed port or share a database collide.
+  once, so checks that bind a fixed port (rather than `$PORT`) or share a
+  database collide.
   Answering a question the agent asked starts it working again, and the
   next stop checks again.

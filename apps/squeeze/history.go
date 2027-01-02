@@ -209,7 +209,7 @@ func (u *ui) spacesMouse(m driver.MouseEvent) {
 // agentColor is the colour an agent's name is written in.
 func agentColor(name string) limoni.Style {
 	if i := slices.IndexFunc(builtins, func(d agentDef) bool { return d.Name == name }); i >= 0 {
-		return limoni.Style{Fg: limoni.Hex(builtins[i].Color)}
+		return limoni.Style{Fg: tone(builtins[i].Color)}
 	}
 	return limoni.Style{}
 }

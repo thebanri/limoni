@@ -71,6 +71,12 @@ func fakeClaude(args []string) {
 		fmt.Fprintf(log, "%s\n=====\n", prompt)
 		log.Close()
 		answer := fmt.Sprintf("%s's answer %d", id, turn)
+		if strings.HasPrefix(prompt, "The check fails") { // it tries something
+			_ = os.WriteFile("a.txt", []byte(answer), 0o644)
+		}
+		if strings.HasPrefix(prompt, "plan:") {
+			answer = "```squeeze\nclaude-2: part for claude-2\nclaude-3: part for claude-3\n```"
+		}
 		if strings.Contains(prompt, "say done") {
 			answer += "\n\n**DONE**"
 		}

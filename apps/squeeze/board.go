@@ -162,7 +162,7 @@ func (u *ui) drawNode(f *limoni.Frame, area limoni.Rect, r *racer, on bool, now 
 		return
 	}
 	nx, ny := area.X+uint16(x), area.Y+uint16(y)
-	c := limoni.Hex(r.color)
+	c := tone(r.color)
 	border, title, symbols := limoni.Style{Fg: mix(groundBg, c, 0.6)}, limoni.Style{Fg: c, Modifier: limoni.ModifierBold}, limoni.SymbolsRounded
 	if on {
 		border, title, symbols = limoni.Style{Fg: c}, limoni.Style{Fg: ink, Bg: c, Modifier: limoni.ModifierBold}, limoni.SymbolsThick
@@ -180,6 +180,9 @@ func (u *ui) drawNode(f *limoni.Frame, area limoni.Rect, r *racer, on bool, now 
 	switch r.state(now) {
 	case waiting:
 		what, st = "◐ waiting", yellow
+		if u.benched(r, now) {
+			what, st = "◌ waits for its part", soft
+		}
 		if !r.finished.Load() && r.ask() != "" {
 			what = "✋ " + r.ask()
 		}
@@ -260,7 +263,7 @@ func (u *ui) drawPanel(f *limoni.Frame, box limoni.Rect) {
 		}
 	}
 	name := func(r *racer) span {
-		return span{cutTo(r.name, int(w)/2-2), limoni.Style{Fg: limoni.Hex(r.color), Modifier: limoni.ModifierBold}}
+		return span{cutTo(r.name, int(w)/2-2), limoni.Style{Fg: tone(r.color), Modifier: limoni.ModifierBold}}
 	}
 	held := u.heldFor(r) // what it is about to be told comes first
 	if l != nil && held == nil {
@@ -273,11 +276,22 @@ func (u *ui) drawPanel(f *limoni.Frame, box limoni.Rect) {
 			part(held.via.from.name+" wrote this; it waits for you", held.said, yellow)
 		}
 		say := l.say
-		if say == "" {
+		switch {
+		case l.kind == partLink:
+			say = "what " + l.from.name + " gives it to do"
+		case l.kind == reportLink:
+			say = "puts the answers and the work together"
+		case say == "":
 			say = "checks it and does what is left"
 		}
 		part("Its part", say, limoni.Style{})
 		part("Hand-overs", fmt.Sprintf("%d, and at most %d in a row", l.n, maxHops), limoni.Style{})
+		if l.files && l.kind == "" {
+			part("With it", "its work, merged into "+l.to.name+"'s folder", limoni.Style{})
+		}
+		if l.passing {
+			part("Only if", "its work passes the check", limoni.Style{})
+		}
 		if before := "asks you first"; l.to.free {
 			if l.trusted {
 				before = "goes without asking you"
@@ -301,6 +315,18 @@ func (u *ui) drawPanel(f *limoni.Frame, box limoni.Rect) {
 			}
 			line(limoni.Style{}, span{fmt.Sprint(i+1, "  "), yellow}, name(o.to), span{"  " + o.say, soft})
 		}
+	}
+	if c := r.crew; c != nil && len(c.plan) > 0 {
+		part("Its plan waits for you", "", yellow)
+		y--
+		u.drawPlan(r, line, int(w))
+	} else if c != nil && len(c.out) > 0 {
+		var names []string
+		for o := range c.out {
+			names = append(names, o.name)
+		}
+		slices.Sort(names)
+		part("Waits for", strings.Join(names, ", "), limoni.Style{})
 	}
 	if _, answer := r.lastTurn(); answer != "" { // in what room is left
 		part("Last answer", "“"+answer+"”", limoni.Style{})
@@ -328,7 +354,6 @@ type handed struct {
 }
 
 // note lists m's hand-over.
-// shortcut: the list is not kept when squeeze quits; store it with the links if it is missed.
 func (u *ui) note(m message, now time.Time) {
 	first, _, _ := strings.Cut(strings.TrimSpace(m.said), "\n")
 	if u.handed = append(u.handed, handed{now, m.via.from, m.via.to, first}); len(u.handed) > 50 {
@@ -344,7 +369,7 @@ func (u *ui) drawHanded(f *limoni.Frame, box limoni.Rect) {
 	for i, h := range u.handed[max(len(u.handed)-boardLog+2, 0):] {
 		y := box.Y + 1 + uint16(i)
 		who := func(x uint16, r *racer) {
-			drawSpans(f, x, y, 14, limoni.Style{}, []span{{cutTo(r.name, 14), limoni.Style{Fg: limoni.Hex(r.color)}}})
+			drawSpans(f, x, y, 14, limoni.Style{}, []span{{cutTo(r.name, 14), limoni.Style{Fg: tone(r.color)}}})
 		}
 		drawSpans(f, box.X+2, y, 5, limoni.Style{}, []span{{h.at.Format("15:04"), soft}})
 		who(box.X+9, h.from)
@@ -362,10 +387,26 @@ func (u *ui) boardButtons(r *racer) []btn {
 			{"Esc", "Cancel", func() { u.linking = nil }}}
 	}
 	out := []btn{{"Enter", "Open", u.openNode}, {"g", "Give a job", u.askJob}, {"l", "Link", u.beginLink}}
-	if u.pickedLink() != nil {
-		out = append(out, btn{"e", "Edit part", u.askPart}, btn{"s", "Send last answer", func() { u.sendLast(u.pickedLink()) }},
-			btn{"d", "Unlink", func() { u.dropLink(u.pickedLink()) }})
-		if l := u.pickedLink(); l.to.free {
+	if l := u.pickedLink(); l != nil && l.kind != "" {
+		out = append(out, btn{"d", "Take it off the job", func() { u.dropLink(l) }})
+	} else if l != nil {
+		out = append(out, btn{"e", "Edit part", u.askPart}, btn{"s", "Send last answer", func() { u.sendLast(l) }},
+			btn{"d", "Unlink", func() { u.dropLink(l) }})
+		if l.from.job >= 0 && l.to.job >= 0 {
+			label := "Bring its work"
+			if l.files {
+				label = "Answer alone"
+			}
+			out = append(out, btn{"f", label, func() { l.files = !l.files }})
+		}
+		if u.check != "" && l.from.job >= 0 {
+			label := "Only if it passes"
+			if l.passing {
+				label = "Pass or not"
+			}
+			out = append(out, btn{"v", label, func() { l.passing = !l.passing }})
+		}
+		if l.to.free {
 			label := "No need to ask"
 			if l.trusted {
 				label = "Ask me first"
@@ -385,7 +426,10 @@ func (u *ui) boardButtons(r *racer) []btn {
 		if u.paused {
 			label = "Resume"
 		}
-		out = append(out, btn{"p", label, u.pauseLinks})
+		out = append(out, btn{"p", label, u.pauseLinks}, btn{"S", "Keep as a team", u.keepTeam})
+	}
+	if r.crew != nil && len(r.crew.plan) > 0 {
+		out = append([]btn{{"y", "Give the parts out", func() { u.agree(r) }}, {"r", "Another plan", func() { u.refuse(r) }}}, out...)
 	}
 	return append(out, btn{"x", "Close", func() { u.ask("close") }})
 }
@@ -565,7 +609,7 @@ func (u *ui) towards(d point) int {
 // boardMouse picks and moves nodes, picks links, and draws new ones from a
 // node's ◉ onto another node.
 func (u *ui) boardMouse(m driver.MouseEvent) {
-	area, _, _ := u.boardLayout(limoni.NewRect(0, 0, uint16(u.paneW+sidebar+2), uint16(u.paneH+4)))
+	area, _, _ := u.boardLayout(limoni.NewRect(0, 0, uint16(u.fullW+sidebar+2), uint16(u.paneH+4)))
 	at := point{int(m.X) - int(area.X) + u.boardOff.x, int(m.Y) - int(area.Y) + u.boardOff.y}
 	on := -1
 	for i, r := range u.racers { // the last drawn is on top

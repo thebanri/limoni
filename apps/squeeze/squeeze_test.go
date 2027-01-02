@@ -86,7 +86,7 @@ func TestARaceWorktreeIsSeenAndMerged(t *testing.T) {
 		t.Errorf("the main tree shows squeeze's files: %q", status)
 	}
 
-	if err := merge(root, dir, "squeeze/r1/claude", "claude"); err != nil {
+	if _, err := merge(root, dir, "squeeze/r1/claude", "claude", nil); err != nil {
 		t.Fatal(err)
 	}
 	staged, _ := git(root, "diff", "--staged", "--name-only")
@@ -265,7 +265,7 @@ func TestInstallingAnAgentFromTheSetupScreen(t *testing.T) {
 		t.Fatalf("installing did not ask first: %q %q", u.confirm, u.pending.Name)
 	}
 	time.Sleep(modalOpen) // it grows open first
-	if f := strings.Join(frameOf(t, u), "\n"); !strings.Contains(f, "fakeagent\" && chmod") {
+	if f := strings.Join(frameOf(t, u), "\n"); !strings.Contains(f, `printf '#!/bin/sh\n'`) {
 		t.Errorf("the modal does not show the command:\n%s", f)
 	}
 	press("Install")
