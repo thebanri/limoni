@@ -23,22 +23,62 @@ func (u *ui) menued(f *limoni.Frame) bool {
 	return f.Area().Height >= 24 && len(u.racers) > 0 && (u.mode == raceMode || u.mode == compareMode)
 }
 
+// hoverFor is how long a place takes to light up under the mouse, and to go
+// out.
+const hoverFor = 140 * time.Millisecond
+
+// light moves the glow of the places on: up for the one under the mouse, down
+// for the rest. The first of them is in row top.
+func (u *ui) light(top int, now time.Time) {
+	lit := u.at.y - top
+	if u.at.x >= sidebar || lit < 0 || u.confirm != "" || u.find != nil {
+		lit = -1
+	}
+	if lit != u.lit {
+		u.lit, u.glowAt = lit, now
+		u.animate(hoverFor)
+	}
+	d := float64(now.Sub(u.glowAt)) / float64(hoverFor)
+	u.glowAt = now
+	for i := range u.glow {
+		if i == lit {
+			u.glow[i] = min(u.glow[i]+d, 1)
+		} else {
+			u.glow[i] = max(u.glow[i]-d, 0)
+		}
+	}
+}
+
 func (u *ui) drawMenu(f *limoni.Frame) {
 	a := f.Area()
 	y := a.Y + a.Height - menuH
 	drawSpans(f, a.X+1, y, sidebar-2, limoni.Style{}, []span{{strings.Repeat("─", sidebar-2), limoni.Style{Fg: dotStyle.Fg}}})
 	y++
+	top := y
+	u.light(int(top), time.Now())
 	row := func(b btn, n int) {
-		st := limoni.Style{}
+		st, key, x := limoni.Style{}, soft, a.X+2
+		if g := u.glow[y-top]; g > 0 {
+			bg := picked.Bg
+			if logBg != (limoni.Style{}).Bg { // Clear has nothing to fade from
+				bg = mix(logBg, bg, g)
+			}
+			f.RenderWidget(sheet{bg}, limoni.NewRect(a.X, y, sidebar, 1))
+			key = limoni.Style{Fg: mix(soft.Fg, yellow.Fg, g)}
+			if g > 0.5 { // a cell is the smallest step there is
+				x++
+				drawSpans(f, a.X, y, 1, limoni.Style{Bg: bg}, []span{{"▌", yellow}})
+			}
+		}
 		if n > 0 {
 			st = bold
 		}
-		drawSpans(f, a.X+2, y, sidebar-6, limoni.Style{}, []span{{b.label, st}})
+		drawSpans(f, x, y, sidebar-6, limoni.Style{}, []span{{b.label, st}})
 		if n > 0 {
-			drawSpans(f, a.X+3+uint16(cell.StringWidth(b.label)), y, 5, limoni.Style{}, []span{{fmt.Sprintf(" %d ", n), startStyle}})
+			drawSpans(f, x+1+uint16(cell.StringWidth(b.label)), y, 5, limoni.Style{}, []span{{fmt.Sprintf(" %d ", n), startStyle}})
 		}
 		w := uint16(cell.StringWidth(b.key))
-		drawSpans(f, a.X+sidebar-2-w, y, w, limoni.Style{}, []span{{b.key, soft}})
+		drawSpans(f, a.X+sidebar-2-w, y, w, limoni.Style{}, []span{{b.key, key}})
 		u.buttons = append(u.buttons, button{x: int(a.X), y: int(y), w: sidebar, act: b.act})
 		y++
 	}

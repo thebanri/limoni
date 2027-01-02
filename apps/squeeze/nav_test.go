@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A new workspace can be in any folder: one that is known, found by a word of
@@ -116,5 +117,32 @@ func TestTabs(t *testing.T) {
 			u.mode = m
 			s.draw(nil)
 		}
+	}
+}
+
+// The place under the mouse lights up over a few frames, and goes out after.
+func TestPlacesLightUp(t *testing.T) {
+	u := &ui{lit: -1}
+	at := time.Now()
+	u.at = point{5, 12}
+	u.light(10, at)
+	if u.glow[2] != 0 {
+		t.Error("it lights at once")
+	}
+	u.light(10, at.Add(hoverFor/2))
+	if g := u.glow[2]; g < 0.4 || g > 0.6 {
+		t.Errorf("half way: %v", g)
+	}
+	u.light(10, at.Add(2*hoverFor))
+	u.at = point{5, 13}
+	u.light(10, at.Add(time.Hour)) // idle since: still no jump
+	if u.glow[2] != 1 || u.glow[3] != 0 {
+		t.Errorf("after an idle hour: %v", u.glow)
+	}
+	u.at = point{sidebar, 13}
+	u.light(10, at.Add(time.Hour))
+	u.light(10, at.Add(time.Hour+hoverFor))
+	if u.glow != [menuH]float64{} {
+		t.Errorf("the mouse is gone: %v", u.glow)
 	}
 }

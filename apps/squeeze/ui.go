@@ -141,10 +141,14 @@ type ui struct {
 	due   []func() // what goroutines have left for the draw loop (later)
 
 	// starting a job
-	teamAt int   // which of teams
-	first  int   // which of the agents picked comes first
-	crewUp *team // the one to start with the first frame
-	split  bool  // two agents side by side
+	teamAt int            // which of teams
+	first  int            // which of the agents picked comes first
+	crewUp *team          // the one to start with the first frame
+	split  bool           // two agents side by side
+	at     point          // the cell the mouse is on
+	lit    int            // the row of the places it is on, or -1
+	glow   [menuH]float64 // how far each of them is lit
+	glowAt time.Time
 	second *racer
 	panes  [2]limoni.Rect // where they were drawn
 	paneR  [2]*racer
@@ -1593,6 +1597,7 @@ func (u *ui) drawOutput(f *limoni.Frame, r *racer, area limoni.Rect) {
 // the wheel scrolls the diff or the check's output.
 func (u *ui) mouse(m driver.MouseEvent) {
 	x, y := int(m.X), int(m.Y)
+	u.at = point{x, y}
 	click := m.Button == driver.MouseLeft && !m.Drag
 	for _, b := range u.buttons {
 		if click && y >= b.y && y < b.y+max(b.h, 1) && x >= b.x && x < b.x+b.w {
