@@ -20,7 +20,7 @@
 >
 > **On the Bubble Tea v2 column:** the entries are taken from upstream documentation, not from Limoni's own measurements. Charm rebuilt its renderer on [Ultraviolet](https://github.com/charmbracelet/ultraviolet), a cell-based diffing layer, so the architectural gap Limoni originally opened against **v1** does not carry over to **v2** unchanged.
 >
-> Ultraviolet *is* measured here. Limoni takes 3.7× to 13× less time on eight of the nine comparable workloads and 2.4× more on the ninth, a letter typed into a screen of text; byte counts are mostly close ([§2.4](benchmark-methodology.md#24-ultraviolet)). An earlier 3.3×–37× was [withdrawn](benchmark-methodology.md#withdrawn-3337): the two sides drew different screens. That is **not** a Bubble Tea v2 result: a v2 program also pays for its runtime, message dispatch and view construction, none of which this measures. No runner in this repository links Bubble Tea v2, so treat any performance claim against v2 itself as unproven.
+> The [published Ultraviolet results](benchmark-methodology.md#24-ultraviolet) cover the renderer alone. An earlier comparison was [withdrawn](benchmark-methodology.md#withdrawn-3337) because the runners drew different screens. The [Bubble Tea v2.0.9 runner](benchmark-methodology.md#27-bubble-tea-v2) also measures the program loop, message dispatch and view construction. Its results are separate.
 
 ## 🍋 Limoni Composable (Lego UI) vs. 🎀 Charm Lip Gloss **v1**
 

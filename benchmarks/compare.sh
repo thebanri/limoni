@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Runs every cross-framework runner three times and reports the median p50 per
+# Runs each implementation in the comparison three times and reports the median p50 per
 # workload with its run-to-run spread.
 #
 # The runners take no -count flag: each executes the workload manifest once. A
@@ -10,7 +10,7 @@
 #
 #   ./benchmarks/compare.sh [output-dir]
 #
-# Requires Go and, for the Ratatui runner, a Rust toolchain.
+# Requires Go 1.25+, Rust and Python 3.
 
 set -euo pipefail
 
@@ -27,15 +27,34 @@ out=$(cd "$out" && pwd)
 echo "building runners"
 go build -o "$out/bin/limoni" ./benchmarks/runners/limoni
 go -C benchmarks/runners/ultraviolet build -o "$out/bin/ultraviolet" .
+go -C benchmarks/runners/bubbletea-v2 test -c -o "$out/bin/bubbletea-v2" .
 cargo build --release --manifest-path benchmarks/runners/ratatui/Cargo.toml
 
-ratatui_bin=benchmarks/runners/ratatui/target/release/limoni-ratatui-runner
+ratatui_bin=${CARGO_TARGET_DIR:-benchmarks/runners/ratatui/target}/release/limoni-ratatui-runner
+
+bubbletea_v2() {
+  (cd benchmarks/runners/bubbletea-v2 &&
+    "$out/bin/bubbletea-v2" -test.run '^TestReport$' "$@")
+}
+
+echo "checking screens"
+unset BENCH_DUMP
+(
+  export BENCH_DUMP="$out/screens"
+  mkdir -p "$BENCH_DUMP"
+  "$out/bin/limoni"
+  "$ratatui_bin"
+  "$out/bin/ultraviolet"
+  bubbletea_v2
+  go -C benchmarks/runners/screens run . "$BENCH_DUMP" ultraviolet ratatui bubbletea-v2
+)
 
 for round in $(seq 1 "$rounds"); do
   echo "round $round/$rounds"
   "$out/bin/limoni" -output "$out/runs/limoni-$round.json" >/dev/null
   "$ratatui_bin" "$out/runs/ratatui-$round.json"
   "$out/bin/ultraviolet" -output "$out/runs/ultraviolet-$round.json" >/dev/null
+  bubbletea_v2 -output "$out/runs/bubbletea-v2-$round.json"
 done
 
 echo
@@ -44,7 +63,7 @@ import json, pathlib, statistics, sys
 
 runs = pathlib.Path(sys.argv[1])
 rounds = int(sys.argv[2])
-impls = ["limoni", "ratatui", "ultraviolet"]
+impls = ["limoni", "ratatui", "ultraviolet", "bubbletea-v2"]
 
 
 def load(name):
@@ -70,7 +89,7 @@ def spread(values):
     return (max(values) - min(values)) / median * 100 if median else 0.0
 
 
-header = ["workload", "limoni", "ratatui", "ultraviolet", "R/L", "UV/L"]
+header = ["workload", *impls, "R/L", "UV/L", "BT2/L"]
 rows = []
 for name in names:
     row, medians = [name], {}
@@ -81,7 +100,7 @@ for name in names:
     # A runner marks a workload non-comparable when a ratio against it would
     # mislead. That verdict is per-runner: Ratatui withholding `resize` says
     # nothing about whether Limoni and Ultraviolet can be compared on it.
-    for impl in ("ratatui", "ultraviolet"):
+    for impl in impls[1:]:
         usable = data[impl][name]["comparable"] and medians["limoni"]
         row.append(f"{medians[impl] / medians['limoni']:.1f}x" if usable else "-")
     rows.append(row)

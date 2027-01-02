@@ -1,6 +1,6 @@
 # Benchmarks
 
-> 📐 **Read [`docs/benchmark-methodology.md`](benchmark-methodology.md) first.** It states which framework versions are measured, what the harness does and does not capture, and which comparison claims are currently unproven. The cross-framework runners target **Ratatui 0.30.2**, **Ultraviolet** (the cell renderer under Bubble Tea v2 and Lip Gloss v2) and **Bubble Tea v1.3.10**. There is **no Bubble Tea v2 runner**: nothing here links it, so no claim in this repository is a claim about v2 itself.
+> 📐 **Read [`docs/benchmark-methodology.md`](benchmark-methodology.md) first.** It states which framework versions are measured, what the harness does and does not capture, and which comparison claims are currently unproven. The comparison runs Limoni, Ratatui 0.30.2, Ultraviolet and [Bubble Tea v2.0.9](benchmark-methodology.md#27-bubble-tea-v2). The published figures below predate the v2 runner. Bubble Tea v1.3.10 remains available separately.
 
 Limoni includes a standardized cross-implementation benchmark suite measuring real dirty diffing, partial invalidations, virtual scrolling, and memory allocations under standard virtual terminal conditions (120×40 cells = 4,800 cells).
 
@@ -12,7 +12,7 @@ go test ./core/buffer -run '^$' -bench . -benchmem
 # Run Widget & Layout benchmarks
 go test ./benchmarks -run '^$' -bench . -benchmem
 
-# Cross-framework comparison: builds each runner, runs all three three times,
+# The comparison builds four runners, runs each three times,
 # reports median latency with run-to-run spread, and suppresses every ratio the
 # runners mark non-comparable. Needs a Rust toolchain for the Ratatui runner.
 ./benchmarks/compare.sh
