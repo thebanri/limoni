@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"unicode"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/thebanri/limoni/core/driver"
+	"github.com/thebanri/limoni/widgets"
 )
 
 // specialKeys maps Limoni's keys to the emulator's, which encodes them as
@@ -102,8 +104,12 @@ func xtermKey(k driver.KeyEvent) string {
 		// Shift+Enter to, and what codex, gemini and opencode read as one.
 		return "\x1b\r"
 	case driver.KeyBackspace:
-		if k.Ctrl {
-			return "\x08"
+		if k.Ctrl { // ^W: claude and agy take ^H, which xterm sends, for one letter
+			return "\x17"
+		}
+	case driver.KeyDelete:
+		if k.Ctrl { // Alt+D, as CSI 3;5~ is one letter to claude
+			return "\x1bd"
 		}
 	}
 	if c, ok := xtermFinal[k.Type]; ok {
@@ -113,6 +119,65 @@ func xtermKey(k driver.KeyEvent) string {
 		return fmt.Sprintf("\x1b[%d;%d~", n, mod)
 	}
 	return ""
+}
+
+// asTerminal is k without the modifiers that no terminal sends for it. x/vt
+// drops such a key, or sends a lone ESC for it, which stops an agent's turn.
+func asTerminal(k driver.KeyEvent) driver.KeyEvent {
+	switch k.Type {
+	case driver.KeyBackspace, driver.KeySpace:
+		k.Shift = false
+	case driver.KeyEsc:
+		k.Shift, k.Ctrl = false, false
+	case driver.KeyTab:
+		k.Ctrl = false
+	case driver.KeyRune:
+		if k.Shift && !k.Ctrl {
+			k.Ch = unicode.ToUpper(k.Ch)
+		}
+		if k.Ctrl {
+			k.Ch = unicode.ToLower(k.Ch)
+			if k.Ch == '/' || k.Ch == '-' { // ^_, undo in claude
+				k.Ch = '_'
+			}
+		}
+		k.Shift = false
+	}
+	return k
+}
+
+// editKey types k into one of squeeze's own inputs, and does what its widget
+// does not: delete and move by words.
+func editKey(s *widgets.TextAreaState, k driver.KeyEvent) bool {
+	word, text, at := k.Ctrl || k.Alt, s.Text, s.Cursor
+	left, right := at, at
+	for left > 0 && unicode.IsSpace(text[left-1]) {
+		left--
+	}
+	for left > 0 && !unicode.IsSpace(text[left-1]) {
+		left--
+	}
+	for right < len(text) && unicode.IsSpace(text[right]) {
+		right++
+	}
+	for right < len(text) && !unicode.IsSpace(text[right]) {
+		right++
+	}
+	switch {
+	case word && k.Type == driver.KeyBackspace, k.Ctrl && (k.Ch == 'w' || k.Ch == 'W'):
+		s.Text, s.Cursor = append(text[:left:left], text[at:]...), left
+	case word && k.Type == driver.KeyDelete, k.Alt && (k.Ch == 'd' || k.Ch == 'D'):
+		s.Text = append(text[:at:at], text[right:]...)
+	case k.Ctrl && (k.Ch == 'u' || k.Ch == 'U'):
+		s.Text, s.Cursor = append([]rune(nil), text[at:]...), 0
+	case word && k.Type == driver.KeyArrowLeft:
+		s.Cursor = left
+	case word && k.Type == driver.KeyArrowRight:
+		s.Cursor = right
+	default:
+		return s.HandleKey(k)
+	}
+	return true
 }
 
 // isDetach is F12 or Ctrl+], the keys that give the keyboard back to

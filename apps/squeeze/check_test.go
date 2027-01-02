@@ -88,7 +88,7 @@ func TestTheRaceChecksAnAgentThatStops(t *testing.T) {
 	u.wake = func() {}
 	r := fake(t, `printf 'x\007'`)
 	r.dir = root
-	u.racers = []*racer{r}
+	u.racers, u.started = []*racer{r}, true
 	deadline := time.Now().Add(5 * time.Second)
 	for r.state(time.Now()) == working {
 		if time.Now().After(deadline) {

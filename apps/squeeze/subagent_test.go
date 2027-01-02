@@ -100,7 +100,7 @@ func TestASubagentIsShown(t *testing.T) {
 	u.notify, u.wake = func(string, string) {}, func() {}
 	r := fake(t, `sleep 5`)
 	r.subsDir = t.TempDir()
-	u.racers = []*racer{r}
+	u.racers, u.started = []*racer{r}, true
 	transcript := filepath.Join(t.TempDir(), "s1", "subagents", "agent-a1.jsonl")
 	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
 		t.Fatal(err)

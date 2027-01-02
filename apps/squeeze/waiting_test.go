@@ -13,7 +13,7 @@ func fake(t *testing.T, script string) *racer {
 	agent := agentDef{Name: "fake", Bin: "sh", Args: func(string, string) []string {
 		return []string{"-c", script + "; read line", "sh"}
 	}}
-	r, err := startRacer(agent, "fake", "", t.TempDir(), "b", 40, 6, func() {})
+	r, err := startRacer(agent, "fake", "", t.TempDir(), "b", t.TempDir(), 40, 6, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestTheClockStopsWhileWaiting(t *testing.T) {
 	r := fake(t, `printf 'x\007'`)
 	u := newUI(t.TempDir(), "", "task", nil)
 	u.notify, u.wake = func(string, string) {}, func() {}
-	u.racers = []*racer{r}
+	u.racers, u.started = []*racer{r}, true
 	time.Sleep(300 * time.Millisecond)
 	u.stopped(time.Now())
 	first := r.elapsed(time.Now())
@@ -138,7 +138,7 @@ func TestOnlyTheAgentsWordEndsAnAsk(t *testing.T) {
 // working); its hook's word sets it working.
 func TestAHookedAgentWorksOnlyOnItsWord(t *testing.T) {
 	r := fake(t, `printf 'x\007'; read a; sleep .5; printf '\033]9;squeeze:working\007'`)
-	r.hooked = true
+	r.hooked.Store(true)
 	time.Sleep(300 * time.Millisecond)
 	for _, submit := range []bool{false, true} {
 		r.userInput(submit)

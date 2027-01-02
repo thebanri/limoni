@@ -114,7 +114,7 @@ func TestModifiedKeysReachTheAgent(t *testing.T) {
 	}
 	time.Sleep(500 * time.Millisecond)
 	got, _ := os.ReadFile(log)
-	if want := "\x1b[1;5D\x1b[3;5~\x1b[15;2~\x08\x1b[D\x1b\r"; string(got) != want {
+	if want := "\x1b[1;5D\x1bd\x1b[15;2~\x17\x1b[D\x1b\r"; string(got) != want {
 		t.Errorf("agent got %q, want %q", got, want)
 	}
 	if u.racers[0].typed.Load() == 0 {

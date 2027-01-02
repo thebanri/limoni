@@ -363,9 +363,9 @@ jobs:
           go -C "$work/termimg" test -race ./...
           echo "ok   termimg builds and passes against this checkout"
 
-      # squeeze, several coding agents raced on one task. Like termimg it is
-      # built only against this checkout: it draws diffs with DiffView, which
-      # no release has yet. Once one does, build it against the release too.
+      # squeeze, several coding agents raced on one task: built against the
+      # release its go.mod names, which is what go install gets, and built and
+      # tested against this checkout.
       - name: apps/squeeze
         if: runner.os == 'Linux'
         shell: bash
@@ -374,6 +374,7 @@ jobs:
           test -z "$(gofmt -l apps/squeeze)" || { gofmt -l apps/squeeze; exit 1; }
           work=$(mktemp -d)
           cp -r apps/squeeze "$work/squeeze"
+          GOWORK=off go -C "$work/squeeze" build -o /dev/null .
           go -C "$work/squeeze" mod edit -replace github.com/thebanri/limoni="$PWD"
           go -C "$work/squeeze" mod tidy
           go -C "$work/squeeze" vet ./...

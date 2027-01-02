@@ -30,7 +30,7 @@ func shareNotes(racers []*racer) {
 			continue
 		}
 		for _, to := range racers {
-			if to == from || to.job != from.job {
+			if to == from || to.job != from.job || from.job < 0 {
 				continue
 			}
 			path := filepath.Join(to.dir, notesDir, from.name+".md")

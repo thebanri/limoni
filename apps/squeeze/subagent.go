@@ -52,12 +52,26 @@ type hookInput struct {
 	AgentType  string `json:"agent_type"`
 	Last       string `json:"last_assistant_message"`
 	Desc       string `json:"description"` // opencode's session title
+	Tool       string `json:"tool_name"`
 	Input      struct {
+		Command     string `json:"command"`
 		Description string `json:"description"`
 		Prompt      string `json:"prompt"`
 		Type        string `json:"subagent_type"`
 	} `json:"tool_input"`
 	Response json.RawMessage `json:"tool_response"`
+	Session  string          `json:"session_id"`
+
+	// agy's names for the same.
+	AgyEvent      string `json:"hookEventName"`
+	AgyID         string `json:"conversationId"`
+	AgyRoot       string `json:"rootConversationId"`
+	AgyTranscript string `json:"transcriptPath"`
+
+	// What codex gives its notify program.
+	CodexType string `json:"type"`
+	CodexID   string `json:"thread-id"`
+	CodexLast string `json:"last-assistant-message"`
 }
 
 // subEvent takes in the hook input saved as name in the racer's subs
@@ -73,6 +87,40 @@ func (r *racer) subEvent(name string) {
 	_ = os.Remove(path)
 	var in hookInput
 	if err != nil || json.Unmarshal(data, &in) != nil {
+		return
+	}
+	switch {
+	case in.CodexType == "agent-turn-complete":
+		r.codexTurn(in.CodexID, in.CodexLast)
+		return
+	case in.AgyEvent == "Stop":
+		if in.AgyRoot == "" || in.AgyRoot == in.AgyID { // not a subagent's
+			r.setSession(in.AgyID)
+			r.endTurn(agyAnswer(in.AgyTranscript))
+		}
+		return
+	case in.AgyEvent == "SessionStart":
+		r.setSession(in.AgyID) // it comes with the first prompt (1.6.7), so it does not say agy is ready
+		return
+	case in.Event == "Stop":
+		r.setSession(in.Session)
+		r.setTitle(in.Desc)
+		r.endTurn(in.Last)
+		return
+	case in.Event == "SessionStart":
+		r.setSession(in.Session)
+		if r.reopened { // no prompt of its own follows
+			r.finished.Store(true)
+		}
+		return
+	}
+	if in.Event == "PermissionRequest" {
+		if cmd := strings.TrimSpace(plainText(in.Input.Command)); cmd != "" {
+			r.setWants([]want{{cmd: cmd, why: in.Input.Description, asks: true}})
+			r.signal("asks to run " + oneLine(cmd))
+		} else {
+			r.signal("asks to use " + in.Tool)
+		}
 		return
 	}
 	now := time.Now()
@@ -147,6 +195,7 @@ func (r *racer) subEvent(name string) {
 // promptSent ends the subagents of the last turn that ran in it: a new
 // prompt means the turn is over, even one interrupted before their hooks ran.
 func (r *racer) promptSent() {
+	r.setWants(nil)
 	r.subMu.Lock()
 	defer r.subMu.Unlock()
 	for _, s := range r.subs {
@@ -181,6 +230,28 @@ func (r *racer) subagents() []subagent {
 	return out
 }
 
+// agyAnswer is the last message in agy's transcript since the user's last:
+// its Stop hook names the file but leaves the answer out (agy 1.6.4).
+func agyAnswer(path string) string {
+	if filepath.Base(path) != "transcript_full.jsonl" {
+		return ""
+	}
+	answer := ""
+	for line := range bytes.Lines(tailLines(path)) {
+		var e struct{ Type, Content string }
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		switch {
+		case e.Type == "USER_INPUT":
+			answer = ""
+		case e.Type == "PLANNER_RESPONSE" && e.Content != "":
+			answer = e.Content
+		}
+	}
+	return answer
+}
+
 // contentText is the text of a tool result: a string, or text blocks.
 func contentText(raw json.RawMessage) string {
 	var s string
@@ -209,6 +280,29 @@ type row struct {
 // transcriptTail is how much of a transcript's end is read for its activity.
 const transcriptTail = 256 << 10
 
+// tailLines is the whole lines in the last transcriptTail bytes of a file.
+func tailLines(path string) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var off int64
+	if fi, err := f.Stat(); err == nil && fi.Size() > transcriptTail {
+		off = fi.Size() - transcriptTail
+	}
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return nil
+	}
+	data, _ := io.ReadAll(f)
+	if off > 0 { // the first line is cut
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			data = data[i+1:]
+		}
+	}
+	return data
+}
+
 // activity is what a subagent has done, from the end of its transcript:
 // what it said, the tools it ran, and the first line of what they gave back;
 // and the report it handed back, which Claude Code 2.1 subagents give in a
@@ -217,25 +311,7 @@ func activity(path string) (rows []row, answer string) {
 	if !strings.HasSuffix(path, ".jsonl") {
 		return nil, ""
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, ""
-	}
-	defer f.Close()
-	var off int64
-	if fi, err := f.Stat(); err == nil && fi.Size() > transcriptTail {
-		off = fi.Size() - transcriptTail
-	}
-	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		return nil, ""
-	}
-	data, _ := io.ReadAll(f)
-	if off > 0 { // the first line is cut
-		if i := bytes.IndexByte(data, '\n'); i >= 0 {
-			data = data[i+1:]
-		}
-	}
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	for _, line := range bytes.Split(tailLines(path), []byte("\n")) {
 		var e struct {
 			Type    string
 			Message struct{ Content json.RawMessage }

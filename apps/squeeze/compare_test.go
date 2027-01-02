@@ -28,7 +28,7 @@ func TestCompareAndMergeFromTheKeyboard(t *testing.T) {
 		if err := addWorktree(root, r.dir, r.branch, base); err != nil {
 			t.Fatal(err)
 		}
-		u.racers = append(u.racers, r)
+		u.racers, u.started = append(u.racers, r), true
 	}
 	agy := u.racers[1]
 	if err := os.WriteFile(filepath.Join(agy.dir, "main.go"), []byte("package main\n\nfunc fromAgy() {}\n"), 0o644); err != nil {
@@ -129,7 +129,7 @@ func TestLongTaskBinaryFileAndWrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.refresh(base)
-	u.racers = []*racer{r}
+	u.racers, u.started = []*racer{r}, true
 	u.compare()
 
 	term := testkit.NewTerminal(100, 30)

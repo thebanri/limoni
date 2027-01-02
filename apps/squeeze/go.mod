@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.7
 	github.com/charmbracelet/x/vt v0.0.0-20260927004216-9c77d672503d
 	github.com/creack/pty v1.1.24
-	github.com/thebanri/limoni v0.16.0
+	github.com/thebanri/limoni v0.18.0
 )
 
 require (

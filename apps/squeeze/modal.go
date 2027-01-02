@@ -19,7 +19,7 @@ const (
 	modalMargin = 2 // columns of padding inside the frame
 )
 
-var modalBg = limoni.Hex("#232331")
+var modalBg limoni.Color
 
 // dimmer greys out what is already drawn under a modal.
 type dimmer struct{}
@@ -36,6 +36,47 @@ func (dimmer) Draw(ctx cell.Context, buf *buffer.Buffer) {
 }
 
 func (dimmer) SizeHint(maxArea cell.Rect) (uint16, uint16) { return maxArea.Width, maxArea.Height }
+
+// ground gives what is drawn a background where it has none, and the theme's
+// text colour.
+type ground struct{ color limoni.Color }
+
+func (g ground) Draw(ctx cell.Context, buf *buffer.Buffer) {
+	a := ctx.Area
+	for y := a.Y; y < a.Y+a.Height; y++ {
+		for x := a.X; x < a.X+a.Width; x++ {
+			c := buf.Get(x, y)
+			if c == nil {
+				continue
+			}
+			if c.Style.Bg == (limoni.Style{}).Bg {
+				c.Style.Bg = g.color
+			}
+			if c.Style.Fg == (limoni.Style{}).Fg {
+				c.Style.Fg = textFg
+			}
+		}
+	}
+}
+
+func (ground) SizeHint(maxArea cell.Rect) (uint16, uint16) { return maxArea.Width, maxArea.Height }
+
+// sheet covers what is under a box: text drawn over cells takes on the
+// colour and dimness they had.
+type sheet struct{ color limoni.Color }
+
+func (s sheet) Draw(ctx cell.Context, buf *buffer.Buffer) {
+	a := ctx.Area
+	for y := a.Y; y < a.Y+a.Height; y++ {
+		for x := a.X; x < a.X+a.Width; x++ {
+			if c := buf.Get(x, y); c != nil {
+				*c = cell.Cell{Content: ' ', Style: limoni.Style{Bg: s.color}}
+			}
+		}
+	}
+}
+
+func (sheet) SizeHint(m cell.Rect) (uint16, uint16) { return m.Width, m.Height }
 
 // animate redraws often for d: the app otherwise draws twice a second.
 func (u *ui) animate(d time.Duration) {
@@ -101,9 +142,7 @@ func (u *ui) drawModal(f *limoni.Frame) {
 	box := limoni.NewRect(a.X+uint16((int(a.Width)-bw)/2), a.Y+uint16((int(a.Height)-bh)/2), uint16(bw), uint16(bh))
 
 	bg := func(st limoni.Style) limoni.Style { st.Bg = modalBg; return st }
-	for y := box.Y; y < box.Y+box.Height; y++ {
-		f.RenderWidget(&limoni.Paragraph{Text: " ", Style: bg(limoni.Style{})}, limoni.NewRect(box.X, y, box.Width, 1))
-	}
+	f.RenderWidget(sheet{modalBg}, box)
 	f.RenderWidget(&limoni.Block{Title: " " + title + " ", TitleStyle: limoni.Style{Fg: ink, Bg: accent.Fg, Modifier: limoni.ModifierBold},
 		Borders: limoni.BorderAll, BorderSymbols: limoni.SymbolsRounded, BorderStyle: bg(accent)}, box)
 	if scale < 0.85 { // too small yet for its text
@@ -134,7 +173,7 @@ func (u *ui) modalContent() (title string, accent limoni.Style, lines []modalLin
 	switch {
 	case !u.closingAt.IsZero() || !u.stoppingAt.IsZero():
 		lines = append(lines, modalLine{"Stopping the agents…", dim}, modalLine{"", plain})
-		for _, r := range u.racers {
+		for _, r := range u.all() {
 			mark, st, what := "●", yellow, "stopping"
 			if r.ended.Load() != 0 {
 				mark, st, what = "✓", green, "stopped"
@@ -144,11 +183,11 @@ func (u *ui) modalContent() (title string, accent limoni.Style, lines []modalLin
 		return "Closing squeeze", red, lines, btn{}, btn{}
 	case u.confirm == "quit":
 		lines = []modalLine{
-			{fmt.Sprintf("%d agents stop.", len(u.racers)), plain},
-			{"Their worktrees stay in .squeeze/worktrees.", dim},
-			{"squeeze clean removes them.", dim},
+			{fmt.Sprintf("%d agents stop.", len(u.all())), plain},
+			{"Ctrl+R opens them again the next time, where they were; w has the rest.", dim},
+			{"Their worktrees stay until squeeze clean.", dim},
 		}
-		if len(u.racers) == 1 {
+		if len(u.all()) == 1 {
 			lines[0].text = "The agent stops."
 		}
 		return "Quit squeeze?", red, lines, btn{"y", "Quit", func() { u.answer(true) }}, btn{"n", "Stay", func() { u.answer(false) }}
@@ -159,6 +198,25 @@ func (u *ui) modalContent() (title string, accent limoni.Style, lines []modalLin
 			lines = append(lines, modalLine{"", plain}, modalLine{"✗ It fails the check.", red})
 		}
 		return "Merge " + r.name + "?", yellow, lines, btn{"y", "Merge", func() { u.answer(true) }}, cancel
+	case u.confirm == "close":
+		r := u.racers[u.sel]
+		lines = []modalLine{{r.name + " stops, and its card and links go.", plain},
+			{"Its conversation is kept: o finds it again.", dim}}
+		if r.job >= 0 {
+			lines = append(lines, modalLine{"So is its worktree, with what it changed.", dim})
+		}
+		return "Close " + r.name + "?", yellow, lines, btn{"y", "Close", func() { u.answer(true) }}, cancel
+	case u.confirm == "leave":
+		lines = []modalLine{{fmt.Sprintf("%d agents stop.", len(u.about.Nodes)), plain},
+			{"It stays in this list: Enter opens it again, where it was.", dim}}
+		if len(u.about.Nodes) == 1 {
+			lines[0].text = "Its agent stops."
+		}
+		return "Close " + u.about.label(u.home) + "?", yellow, lines, btn{"y", "Close", func() { u.answer(true) }}, cancel
+	case u.confirm == "forget":
+		lines = []modalLine{{"It goes from this list, with its links and its board.", plain},
+			{"The conversations are kept: o finds them. So are its worktrees.", dim}}
+		return "Forget " + u.about.label(u.home) + "?", red, lines, btn{"y", "Forget", func() { u.answer(true) }}, cancel
 	case u.confirm == "install":
 		return "Install " + u.pending.Name + "?", yellow, []modalLine{
 			{"It runs:", plain},
@@ -174,7 +232,7 @@ func (u *ui) modalContent() (title string, accent limoni.Style, lines []modalLin
 // after stopWait for one that does not.
 func (u *ui) quitNow() {
 	u.stoppingAt = time.Now()
-	for _, r := range u.racers {
+	for _, r := range u.all() {
 		r.stop()
 	}
 	u.animate(stopWait + modalClose)
@@ -186,7 +244,7 @@ func (u *ui) closing() {
 	if u.stoppingAt.IsZero() || !u.closingAt.IsZero() || time.Since(u.stoppingAt) < stopShown {
 		return
 	}
-	for _, r := range u.racers {
+	for _, r := range u.all() {
 		if r.ended.Load() == 0 && time.Since(u.stoppingAt) < stopWait {
 			return
 		}

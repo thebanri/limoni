@@ -28,6 +28,12 @@ type agentDef struct {
 	// needs you, working again. For them only those decide whether they
 	// work; Enter does not (it may submit nothing, or open a menu).
 	Hooked bool
+	// Free says it runs commands without asking, in the worktree it is given:
+	// what another agent wrote reaches it only with the user's word (pass).
+	Free bool
+	// Reopened is set by chatDef: it starts on an earlier conversation, with
+	// no prompt, and can be given one as soon as it is up.
+	Reopened bool
 	// Env, if set, is added to the agent's environment; dir is its worktree.
 	Env func(dir string) []string
 }
@@ -39,7 +45,7 @@ var builtins = []agentDef{
 	// codex [PROMPT] opens the TUI with the prompt as its first message;
 	// --cd names the workspace outright.
 	// https://learn.chatgpt.com/docs/developer-commands?surface=cli
-	{Name: "codex", Bin: "codex", Blurb: [2]string{"ChatGPT login", "inside it, once"}, Desc: "Codex CLI · sign in with ChatGPT inside it, once", Install: `npm install -g --prefix "$HOME/.local" @openai/codex`, Color: "#10A37F", Args: func(p, dir string) []string { return []string{"--cd", dir, p} }},
+	{Name: "codex", Bin: "codex", Blurb: [2]string{"ChatGPT login", "inside it, once"}, Desc: "Codex CLI · sign in with ChatGPT inside it, once", Install: `npm install -g --prefix "$HOME/.local" @openai/codex`, Color: "#10A37F", Args: func(p, dir string) []string { return []string{"-c", codexNotify, "--cd", dir, p} }},
 	// agy 1.4.11 starts with no workspace, its working directory included,
 	// unless it is named. It has no auto mode that runs commands unasked
 	// (--mode auto only accepts edits), so it would stop at every one;
@@ -47,7 +53,7 @@ var builtins = []agentDef{
 	// Its hooks come from a workspace's .agents/hooks.json, not from
 	// flags, so the Stop hook lives in a second workspace beside the
 	// worktrees, out of the agent's diff (see writeAgyHooks).
-	{Name: "agy", Bin: "agy", Blurb: [2]string{"runs commands", "unasked"}, Desc: "Antigravity · install it from antigravity.google", Color: "#4285F4", Hooked: true, Args: func(p, dir string) []string {
+	{Name: "agy", Bin: "agy", Blurb: [2]string{"runs commands", "unasked"}, Desc: "Antigravity · install it from antigravity.google", Color: "#4285F4", Hooked: true, Free: true, Args: func(p, dir string) []string {
 		return []string{"--add-dir", dir, "--add-dir", agyHooksDir(filepath.Dir(filepath.Dir(dir))),
 			"--dangerously-skip-permissions", "-i", p}
 	}},
@@ -58,7 +64,7 @@ var builtins = []agentDef{
 	// --auto lets it run commands unasked. It works with no account, on
 	// opencode's free models. It reports itself through a plugin that
 	// OPENCODE_CONFIG adds to the user's own config (see writeOpencodePlugin).
-	{Name: "opencode", Bin: "opencode", Blurb: [2]string{"free models", "no account"}, Desc: "free models, no account · shows its subagents", Install: `npm install -g --prefix "$HOME/.local" --allow-scripts=opencode-ai opencode-ai`, Color: "#EEEEEE", Hooked: true,
+	{Name: "opencode", Bin: "opencode", Blurb: [2]string{"free models", "no account"}, Desc: "free models, no account · shows its subagents", Install: `npm install -g --prefix "$HOME/.local" --allow-scripts=opencode-ai opencode-ai`, Color: "#EEEEEE", Hooked: true, Free: true,
 		Args: func(p, dir string) []string { return []string{dir, "--auto", "--prompt", p} },
 		Env: func(dir string) []string {
 			return []string{"OPENCODE_CONFIG=" + filepath.Join(opencodeDir(filepath.Dir(filepath.Dir(dir))), "config.json")}
@@ -83,18 +89,23 @@ var claudeHooks = func() string {
 		return map[string]any{"hooks": []map[string]string{{"type": "command", "command": cmd}}}
 	}
 	signal := func(text string) map[string]any { return command(signalCmd(text) + "; true") }
+	// Stop carries the answer. One command for both, in this order: hooks of
+	// one event run at the same time, and the answer has to be there first.
+	stop := command(subCmd + "; " + signalCmd("Claude has finished") + "; true")
 	// Its subagents, in the Agent tool (Task before 2.1), are reported by
 	// subCmd: what each is for, its id, and when it ends.
 	sub := command(subCmd)
 	subTool := map[string]any{"matcher": "Agent|Task", "hooks": sub["hooks"]}
 	b, _ := json.Marshal(map[string]any{"hooks": map[string]any{
-		"Stop":             []any{signal("Claude has finished")},
-		"Notification":     []any{signal("Claude needs you")},
-		"UserPromptSubmit": []any{signal(promptMark)},
-		"PostToolUse":      []any{signal(workingMark), subTool},
-		"PreToolUse":       []any{subTool},
-		"SubagentStart":    []any{sub},
-		"SubagentStop":     []any{sub},
+		"Stop":              []any{stop},
+		"SessionStart":      []any{command(subCmd)}, // the conversation's id, and that it is ready
+		"PermissionRequest": []any{command(subCmd)}, // the command it asks leave for; no output leaves the question to the user
+		"Notification":      []any{signal("Claude needs you")},
+		"UserPromptSubmit":  []any{signal(promptMark)},
+		"PostToolUse":       []any{signal(workingMark), subTool},
+		"PreToolUse":        []any{subTool},
+		"SubagentStart":     []any{sub},
+		"SubagentStop":      []any{sub},
 	}})
 	return string(b)
 }()
@@ -112,7 +123,8 @@ func writeAgyHooks(squeezeDir string) error {
 		return map[string]string{"type": "command", "command": signalCmd(text) + "; echo '{}'"}
 	}
 	b, err := json.Marshal(map[string]any{"squeeze": map[string]any{
-		"Stop":          []map[string]string{handler("agy has finished")},
+		"Stop":          []map[string]string{{"type": "command", "command": subCmd + "; " + signalCmd("agy has finished") + "; echo '{}'"}},
+		"SessionStart":  []map[string]string{{"type": "command", "command": subCmd + "; echo '{}'"}},
 		"PreInvocation": []map[string]string{handler(workingMark)},
 		"PostToolUse":   []map[string]any{{"matcher": "*", "hooks": []map[string]string{handler(workingMark)}}},
 	}})
@@ -149,7 +161,24 @@ const report = (input) => {
   } catch {}
 }
 const children = new Set()
-export const Squeeze = async ({ client } = {}) => ({
+export const Squeeze = async ({ client } = {}) => {
+  // the last words of a session, if this opencode's client can give them
+  const lastWords = async (id) => {
+    let last = ""
+    try {
+      const res = await client.session.messages({ path: { id } })
+      for (const m of res.data ?? []) {
+        const text = (m.parts ?? []).filter((x) => x.type === "text").map((x) => x.text).join("\n")
+        if (m.info?.role === "assistant" && text) last = text
+      }
+    } catch {}
+    return last
+  }
+  const title = async (id) => {
+    try { return (await client.session.get({ path: { id } })).data?.title ?? "" } catch { return "" }
+  }
+  report({ hook_event_name: "SessionStart" })
+  return {
   event: async ({ event }) => {
     const p = event.properties ?? {}
     if (event.type === "session.created" && p.info?.parentID) {
@@ -158,23 +187,21 @@ export const Squeeze = async ({ client } = {}) => ({
     }
     if (children.has(p.sessionID)) {
       if (event.type === "session.idle") {
-        let last = ""
-        try { // its last words, if this opencode's client can give them
-          const res = await client.session.messages({ path: { id: p.sessionID } })
-          for (const m of res.data ?? []) {
-            const text = (m.parts ?? []).filter((x) => x.type === "text").map((x) => x.text).join("\n")
-            if (m.info?.role === "assistant" && text) last = text
-          }
-        } catch {}
-        report({ hook_event_name: "SubagentStop", agent_id: p.sessionID, last_assistant_message: last })
+        report({ hook_event_name: "SubagentStop", agent_id: p.sessionID, last_assistant_message: await lastWords(p.sessionID) })
       }
       return
     }
     if (event.type === "session.status" && p.status?.type === "busy") say("` + workingMark + `")
-    else if (event.type === "session.idle") say("opencode has finished")
+    else if (event.type === "session.idle") {
+      report({ hook_event_name: "Stop", session_id: p.sessionID, description: await title(p.sessionID), last_assistant_message: await lastWords(p.sessionID) })
+      say("opencode has finished")
+    }
+    else if (event.type === "permission.asked" && p.permission === "bash")
+      report({ hook_event_name: "PermissionRequest", tool_name: "bash", tool_input: { command: p.metadata?.command ?? (p.patterns ?? []).join("\n") } })
     else if (event.type === "permission.asked" || event.type === "question.asked") say("opencode needs you")
   },
-})
+  }
+}
 `
 
 // writeOpencodePlugin writes the plugin and the config that loads it.
@@ -229,19 +256,4 @@ func parseAgents(list string) ([]agentDef, error) {
 		}
 	}
 	return out, nil
-}
-
-// racerNames names each racer after its agent, numbering repeats:
-// claude, claude-2.
-func racerNames(defs []agentDef) []string {
-	seen := map[string]int{}
-	names := make([]string, len(defs))
-	for i, d := range defs {
-		seen[d.Name]++
-		names[i] = d.Name
-		if n := seen[d.Name]; n > 1 {
-			names[i] = fmt.Sprintf("%s-%d", d.Name, n)
-		}
-	}
-	return names
 }
