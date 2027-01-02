@@ -397,3 +397,72 @@ func TestVirtualDataRefreshStillCachesUnchangedQuery(t *testing.T) {
 		t.Errorf("unchanged query refetched %d rows; the viewport cache fast path is not firing", source.rowAtHit-loaded)
 	}
 }
+
+func TestVirtualDataRowTextCacheIsBounded(t *testing.T) {
+	state := NewVirtualDataState()
+	const totalRows = 100_000
+	for i := 0; i < totalRows; i++ {
+		id := RowID(fmt.Sprintf("row-%d", i))
+		want := fmt.Sprintf("text-%d", i)
+		got := state.CachedRowText(Row{ID: id, Text: want}, 0, 0)
+		if got != want {
+			t.Fatalf("row %d text = %q, want %q", i, got, want)
+		}
+		if len(state.rowTextCache) > maxRowTextCacheEntries {
+			t.Fatalf("rowTextCache grew to %d entries at row %d, want <= %d", len(state.rowTextCache), i, maxRowTextCacheEntries)
+		}
+	}
+	if len(state.rowTextCache) > maxRowTextCacheEntries {
+		t.Fatalf("rowTextCache holds %d entries after %d distinct rows, want <= %d", len(state.rowTextCache), totalRows, maxRowTextCacheEntries)
+	}
+
+	// Verify exact eviction boundary: filling to the cap keeps all entries,
+	// and the next distinct row drops the map to just the new entry.
+	state = NewVirtualDataState()
+	for i := 0; i < maxRowTextCacheEntries; i++ {
+		id := RowID(fmt.Sprintf("bound-%d", i))
+		state.CachedRowText(Row{ID: id, Text: "x"}, 0, 0)
+	}
+	if len(state.rowTextCache) != maxRowTextCacheEntries {
+		t.Fatalf("rowTextCache size at cap = %d, want %d", len(state.rowTextCache), maxRowTextCacheEntries)
+	}
+	state.CachedRowText(Row{ID: "bound-overflow", Text: "y"}, 0, 0)
+	if len(state.rowTextCache) != 1 {
+		t.Fatalf("rowTextCache size after overflow = %d, want 1", len(state.rowTextCache))
+	}
+}
+
+func TestVirtualDataRowTextCacheHitsAndResetsOnScrollChange(t *testing.T) {
+	state := NewVirtualDataState()
+	row := Row{
+		ID:    "row-1",
+		Cells: []TableCell{{Text: "ID"}, {Text: "abcdef"}},
+	}
+	first := state.CachedRowText(row, 0, 1)
+	if first != "ID | abcdef" {
+		t.Fatalf("initial cached row text = %q, want %q", first, "ID | abcdef")
+	}
+	// While offset and sticky are unchanged, CachedRowText should return the cached value.
+	mutated := Row{
+		ID:    "row-1",
+		Cells: []TableCell{{Text: "CHANGED"}, {Text: "xyz"}},
+	}
+	if got := state.CachedRowText(mutated, 0, 1); got != first {
+		t.Fatalf("expected cache hit %q, got %q", first, got)
+	}
+	// Changing horizontal offset clears the cache and recomputes.
+	if got := state.CachedRowText(row, 2, 1); got != "ID | cdef" {
+		t.Fatalf("after offset change got %q, want %q", got, "ID | cdef")
+	}
+	if len(state.rowTextCache) != 1 {
+		t.Fatalf("cache size after offset change = %d, want 1", len(state.rowTextCache))
+	}
+	// Changing sticky column count clears the cache and recomputes.
+	state.CachedRowText(Row{ID: "row-2", Text: "two"}, 2, 1)
+	if got := state.CachedRowText(row, 2, 0); got != " | abcdef" {
+		t.Fatalf("after sticky change got %q, want %q", got, " | abcdef")
+	}
+	if len(state.rowTextCache) != 1 {
+		t.Fatalf("cache size after sticky change = %d, want 1", len(state.rowTextCache))
+	}
+}

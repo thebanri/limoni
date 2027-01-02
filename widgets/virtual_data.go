@@ -528,6 +528,11 @@ func (s *VirtualDataState) Refresh(ctx context.Context, source VirtualDataSource
 	return nil
 }
 
+// maxRowTextCacheEntries caps VirtualDataState.rowTextCache to roughly a few
+// terminal screens of formatted rows so scrolling a long list cannot retain
+// every row ever drawn.
+const maxRowTextCacheEntries = 512
+
 func (s *VirtualDataState) CachedRowText(row Row, offset, sticky int) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -535,12 +540,15 @@ func (s *VirtualDataState) CachedRowText(row Row, offset, sticky int) string {
 		s.rowTextCache = make(map[RowID]string)
 	}
 	if s.lastOffset != offset || s.lastSticky != sticky {
-		s.rowTextCache = make(map[RowID]string)
+		clear(s.rowTextCache)
 		s.lastOffset = offset
 		s.lastSticky = sticky
 	}
 	if text, ok := s.rowTextCache[row.ID]; ok {
 		return text
+	}
+	if len(s.rowTextCache) >= maxRowTextCacheEntries {
+		clear(s.rowTextCache)
 	}
 	text := virtualRowText(row, offset, sticky)
 	s.rowTextCache[row.ID] = text
