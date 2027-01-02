@@ -107,6 +107,35 @@ func TestDiffModifierRemoval(t *testing.T) {
 // BENCHMARKS
 // Performance tests for a 120x40 terminal screen.
 
+// BenchmarkDiff_Typing draws a screen of text on every frame. One line
+// gains a letter at a time, then starts over. Include Clear and the writes:
+// the terminal diff itself only has to send the change on that line.
+func BenchmarkDiff_Typing(b *testing.B) {
+	area := cell.NewRect(0, 0, 120, 40)
+	front, back := NewBuffer(area), NewBuffer(area)
+	style := cell.Style{Fg: cell.NewColorANSI(7)}
+	line := strings.Repeat("the quick brown fox jumps over the lazy dog ", 2)
+	out := make([]byte, 0, 8192)
+	draw := func(n int) {
+		front.Clear()
+		for y := range area.Height {
+			text := line
+			if y == area.Height/2 {
+				text = line[:n]
+			}
+			front.SetString(0, y, text, style)
+		}
+		out, _ = Diff(front, back, out[:0], true, true)
+	}
+
+	draw(0)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		draw(1 + i%len(line))
+	}
+}
+
 func BenchmarkDiff_NoChanges(b *testing.B) {
 	area := cell.NewRect(0, 0, 120, 40) // 4800 cells
 	front := NewBuffer(area)

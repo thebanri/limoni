@@ -113,6 +113,57 @@ func TestBufferSetStringWithin(t *testing.T) {
 	}
 }
 
+func TestTextRedrawOverAnotherWidget(t *testing.T) {
+	b := NewBuffer(cell.NewRect(0, 0, 11, 1))
+	style := cell.Style{Fg: cell.NewColorANSI(3)}
+	b.SetString(0, 0, "abcd", style)
+	b.IsDirty = false
+	b.SetString(0, 0, "abcd", style)
+	if b.IsDirty {
+		t.Fatal("redrawing the same text made the buffer dirty")
+	}
+
+	// Overwrite the last letter and the cell after it with one wide glyph.
+	bg := cell.NewColorANSI(4)
+	b.SetString(3, 0, "界", cell.Style{Bg: bg})
+	b.IsDirty = false
+	if n := b.SetString(0, 0, "abcd", style); n != 4 || !b.IsDirty {
+		t.Fatalf("redraw wrote %d cells, dirty = %v", n, b.IsDirty)
+	}
+	if got := b.CellAt(3, 0); got.Content != 'd' || got.Style.Bg != bg || got.Style.Fg != style.Fg {
+		t.Fatalf("lost the letter or the background: %+v", got)
+	}
+	if got := b.CellAt(4, 0); got != (cell.Cell{Content: ' '}) {
+		t.Fatalf("wide character left a continuation: %+v", got)
+	}
+}
+
+func TestTextAcrossRows(t *testing.T) {
+	// The row starts 65,536 cells into the buffer. A uint16 offset writes
+	// through to row zero instead, or reads back the wrong overlay.
+	b := NewBuffer(cell.NewRect(0, 0, 512, 129))
+	b.SetCell(0, 0, cell.Cell{Content: 'x'})
+	b.SetString(0, 128, "ab界", cell.Style{})
+	if b.Content[0].Content != 'x' || b.Content[65536].Content != 'a' {
+		t.Fatalf("first row %q, last row %q", b.Content[0].Content, b.Content[65536].Content)
+	}
+	b.Get(1, 128).Content = 'c'
+	if b.Content[1].Content != ' ' || b.Content[65537].Content != 'c' || b.CellAt(2, 128).Content != '界' {
+		t.Fatal("Get and CellAt must use the same row as SetString")
+	}
+}
+
+func TestMaxTextWidth(t *testing.T) {
+	b := NewBuffer(cell.NewRect(0, 0, 7, 1))
+	if n := b.SetStringWithin(3, 0, "12345", cell.Style{}, ^uint16(0)); n != 4 {
+		t.Fatalf("wrote %d cells, want 4", n)
+	}
+	wide := NewBuffer(cell.NewRect(0, 0, ^uint16(0), 1))
+	if n := wide.SetString(65533, 0, "a界", cell.Style{}); n != 1 {
+		t.Fatalf("wrote %d cells, want 1", n)
+	}
+}
+
 func TestBufferResizeAllocation(t *testing.T) {
 	area := cell.NewRect(0, 0, 10, 10) // 100 cells
 	buf := NewBuffer(area)
