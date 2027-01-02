@@ -8,6 +8,11 @@ a patch bump (`v0.x.y`) does not.
 
 ## [Unreleased]
 
+## [v0.18.0] — 2027-01-02
+
+Faster text, charts that agents and screen readers can read, and parsers that
+survive hostile files. Nothing in the API breaks.
+
 ### Added
 
 - `BarChart`, `LineChart`, `PieChart` and `Sparkline` are in the semantic
@@ -30,7 +35,6 @@ a patch bump (`v0.x.y`) does not.
   style still wins, and without a theme both draw as before. `Label.Draw`
   no longer splits its text into a new slice every frame, so it allocates
   nothing where it allocated once.
-
 - The diff writes fewer bytes when content moves: the space between two
   changed words is written instead of a cursor address, a longer gap in a row
   is crossed with `CUF`, and a list whose rows also carry a changing number is
@@ -64,10 +68,17 @@ a patch bump (`v0.x.y`) does not.
   and at three columns each flag was split into its two letters.
 - `BarChart` draws a value a hair under a whole number as that number:
   2.99999 was truncated to 2.
+- Rich `Text` wraps between grapheme clusters. It went rune by rune, dropped an
+  accent written as a combining mark and split joined emoji.
+- `layout` shares spare room in proportion to `GrowPriority`: 1:3 split 16
+  cells 8/12 instead of 6/14, and equal children got unequal sizes.
+- `Table` draws the separator to the right of its sticky columns.
+- `compat/bubbletea` delivers the messages of a `Batch`, which were dropped,
+  and maps the space bar, PgUp, PgDown, Home, End and Delete.
 - Text on screens of more than 65,536 cells (500×150, a small font on a large
   monitor) landed on the wrong row; the cell index was worked out in 16 bits.
 - A line with an invalid UTF-8 byte or a `\uFFFD` in it was cut there. The byte
-  is drawn as `�` and the rest of the line follows.
+  is drawn as `�` and the rest of the line follows (#148, #163).
 - `graphics.ParseGLB` and `LoadGLTF` return an error, or what could be read,
   for a model whose counts, offsets or lengths are negative or absurd, and no
   longer reserve memory for what a small file claims to hold. Some panicked. A
@@ -1399,7 +1410,8 @@ already existed; nothing here changes what an application can do.
 ## v0.1.0 – v0.1.8
 See the [GitHub releases](https://github.com/thebanri/limoni/releases).
 
-[Unreleased]: https://github.com/thebanri/limoni/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/thebanri/limoni/compare/v0.18.0...HEAD
+[v0.18.0]: https://github.com/thebanri/limoni/compare/v0.17.1...v0.18.0
 [v0.17.1]: https://github.com/thebanri/limoni/compare/v0.17.0...v0.17.1
 [v0.17.0]: https://github.com/thebanri/limoni/compare/v0.16.0...v0.17.0
 [v0.16.0]: https://github.com/thebanri/limoni/compare/v0.15.0...v0.16.0
