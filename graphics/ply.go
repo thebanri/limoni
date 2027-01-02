@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+// plyReserve is the most vertices or faces ParsePLY reserves room for before it
+// has read them.
+const plyReserve = 4096
+
 // LoadPLY loads an ASCII PLY mesh.
 func LoadPLY(path string) (Model3D, error) {
 	file, err := os.Open(path)
@@ -59,7 +63,9 @@ func ParsePLY(r io.Reader) (Model3D, error) {
 	if vertexCount <= 0 || vertexCount > 10_000_000 || faceCount < 0 || faceCount > 10_000_000 {
 		return Model3D{}, fmt.Errorf("PLY vertex/face count (%d/%d) is invalid or exceeds limit", vertexCount, faceCount)
 	}
-	model := Model3D{Vertices: make([]Vertex3D, 0, vertexCount), Faces: make([][]int, 0, faceCount)}
+	// The counts are what the header claims, and a header is a few bytes. Room is
+	// reserved for a modest model only; a larger one grows as its lines are read.
+	model := Model3D{Vertices: make([]Vertex3D, 0, min(vertexCount, plyReserve)), Faces: make([][]int, 0, min(faceCount, plyReserve))}
 	for len(model.Vertices) < vertexCount && scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
 		if len(fields) < 3 {
@@ -79,7 +85,9 @@ func ParsePLY(r io.Reader) (Model3D, error) {
 			continue
 		}
 		n, err := strconv.Atoi(fields[0])
-		if err != nil || n < 3 || len(fields) < n+1 {
+		// n is compared with what the line holds, not n+1 with the line: n+1 wraps
+		// around for the largest int and would pass.
+		if err != nil || n < 3 || n > len(fields)-1 {
 			return Model3D{}, fmt.Errorf("invalid PLY face")
 		}
 		face := make([]int, n)
