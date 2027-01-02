@@ -81,7 +81,7 @@ a patch bump (`v0.x.y`) does not.
 - `limoni serve` and the browser examples check xterm.js, loaded from a CDN,
   against a hash.
 - `BenchmarkOneMillionRowVirtualScroll` asked for more rows each iteration and
-  was published at 2.7 ms; it takes 18 µs.
+  was published at 2.7 ms; it takes 7 µs.
 
 ## [v0.17.1] — 2027-01-02
 

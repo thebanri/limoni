@@ -10,7 +10,7 @@
 | **Double Buffering & Diff** | **Dirty-cell diff + adaptive flush, `ECH`/`EL`/`REP`, scroll regions (`DECSTBM` + `SU`/`SD`) and `ICH`/`DCH`**¹ | None (entire strings dumped to stdout) | Cell diff + `ECH`/`REP`/`ICH`/`DCH` + scroll optimization | Double-buffered diff |
 | **Grapheme Clusters** | **UAX #29 clusters, Unicode 17.0, all 766 official break tests pass** + Mode 2027 request; cursor re-anchored after each cluster for terminals without it | `uniseg` | `uniseg` + Mode 2027 negotiation | `unicode-width` |
 | **Capability Detection** | **Runtime queries (XTVERSION, DECRQM, DA1) plus measurement**: REP and grapheme-cluster width are tested by moving the cursor, not inferred from a name. Environment variables are the fallback | Environment / terminfo | Runtime queries (no terminfo) | terminfo / crossterm |
-| **Large Datasets / Tables**| **Virtual paging (1M rows, ~18 µs/frame under continuous scroll)** | High GC load on scroll | Improved vs v1 | Rebuilds every row each frame — `Table` owns its row iterator |
+| **Large Datasets / Tables**| **Virtual paging (1M rows, ~7 µs/frame under continuous scroll)** | High GC load on scroll | Improved vs v1 | Rebuilds every row each frame — `Table` owns its row iterator |
 | **3D & Vector Graphics**| **Built-in 3D (OBJ/STL/PLY/GLB), depth-buffered flat/Lambert/Gouraud/texture shading, drawn as Braille/sextant dots or sent as a picture over kitty/iTerm2/Sixel** | Third-party / custom | Third-party / custom | Addons required |
 | **Accessibility (A11y)** | **Screen-reader & semantic tree built-in** | Limited / Manual | Limited / Manual | Experimental |
 | **External Dependencies** | **2 (`golang.org/x/sys`, `golang.org/x/crypto`)** | ~15 transitive modules | ~15 transitive modules | crates.io graph |
@@ -37,7 +37,7 @@ While **Lip Gloss v1** popularized styling in Go, its string-concatenation archi
 | **Mouse Hit-Testing** | **Automatic spatial bounds & z-index routing** | None (requires manual coordinate mapping) |
 | **Screen Clipping** | **Sub-cell rectangular spatial clipping** | String chopping (causes broken ANSI codes) |
 | **Z-Index & Overlays** | **Hardware-like layer stack & modal trapping** | Line-by-line string splicing (`PlaceOverlay`) |
-| **Rendering Pipeline** | **Double-buffered ANSI diffing (`~11 µs` sparse, `~62 µs` full-screen)** | Full terminal string dump (causes screen flicker) |
+| **Rendering Pipeline** | **Double-buffered ANSI diffing (`~11 µs` sparse, `~64 µs` full-screen)** | Full terminal string dump (causes screen flicker) |
 | **Migration Bridge** | **`compat/bubbletea` fluent style builder** | Native Charm ecosystem standard |
 
 ### Why Zero-Allocation Architecture Matters:

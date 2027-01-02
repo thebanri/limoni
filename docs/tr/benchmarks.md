@@ -26,21 +26,24 @@ orandır. Yukarıdaki komutla yeniden üretilebilir.
 
 | Kıyaslama İşlemi | Ölçülen Gecikme | Kare / İşlem Hızı | Bellek Tahsisatı | Açıklama |
 | :--- | :--- | :--- | :--- | :--- |
-| **`BenchmarkDiff_FullChanges`** | **`~62.0 µs`** | **~16.100 FPS** | **`0 B/op (0 allocs)`** | %100 tam ekran hücre değişimi (4.800 hücre) çift tampon diff işlemi ve ANSI akışı üretimi |
-| **`BenchmarkDiff_PartialChanges`** | **`~10.8 µs`** | **~92.400 FPS** | **`0 B/op (0 allocs)`** | %10 ekran alanı değişimi (480 hücre) çift tampon diff işlemi |
-| **`BenchmarkDiff_NoChanges`** | **`~2.99 ns`** | **~334.000.000 FPS** | **`0 B/op (0 allocs)`** | Tamponda hiçbir değişiklik olmadığında fast-path ile anında dönüş |
-| **`BenchmarkTextHeavyFrame`** | **`~34.1 µs`** | **~29.300 FPS** | **`0 B/op (0 allocs)`** | 120 sütuna yayılan 40 satırlık unicode sembollü ve kelime kaydırmalı metin çizimi |
-| **`BenchmarkHundredLayers`** | **`~76.2 µs`** | **~13.100 FPS** | **`2 B/op (0 allocs)`** | 100 katmanlı Block widget çizimi ve değerlendirmesi (Ratatui hundred-layers denklik testi) |
-| **`BenchmarkTenThousandRowTable`** | **`~78.5 µs`** | **~12.700 FPS** | **`11 B/op (0 allocs)`** | 10.000 satırlık tabloda aktif imleç kaydırma (scrolling) ve görünür satır çizimi |
-| **`BenchmarkOneMillionRowVirtualScroll`**| **`~18.2 µs`** | **~54.900 FPS** | **`560 B/op (5 allocs)`** | 1.000.000 satırlık sanal veri kaynağında aktif kaydırma ve görünür alan yönetimi |
-| **`BenchmarkMouseHitTest`** | **`~121 ns`** | **~8.260.000 op/s** | **`0 B/op (0 allocs)`** | 100 tıklama bölgesi üzerinde hiyerarşik uzamsal fare tıklama tespiti |
-| **`BenchmarkAsyncUpdateBurst`** | **`~240 ns`** | **~4.160.000 msg/s** | **`7 B/op (0 allocs)`** | Elm çalışma mimarisinde yüksek verimli asenkron mesaj kuyruğu iletimi |
+| **`BenchmarkDiff_FullChanges`** | **`~64.3 µs`** | **~15.600 FPS** | **`0 B/op (0 allocs)`** | %100 tam ekran hücre değişimi (4.800 hücre) çift tampon diff işlemi ve ANSI akışı üretimi |
+| **`BenchmarkDiff_PartialChanges`** | **`~11.2 µs`** | **~89.000 FPS** | **`0 B/op (0 allocs)`** | %10 ekran alanı değişimi (480 hücre) çift tampon diff işlemi |
+| **`BenchmarkDiff_NoChanges`** | **`~2.98 ns`** | **~335.000.000 FPS** | **`0 B/op (0 allocs)`** | Tamponda hiçbir değişiklik olmadığında fast-path ile anında dönüş |
+| **`BenchmarkTextHeavyFrame`** | **`~9.7 µs`** | **~103.000 FPS** | **`0 B/op (0 allocs)`** | 120 sütuna yayılan 40 satırlık unicode sembollü ve kelime kaydırmalı metin çizimi |
+| **`BenchmarkHundredLayers`** | **`~71.8 µs`** | **~13.900 FPS** | **`1 B/op (0 allocs)`** | 100 katmanlı Block widget çizimi ve değerlendirmesi (Ratatui hundred-layers denklik testi) |
+| **`BenchmarkTenThousandRowTable`** | **`~71.0 µs`** | **~14.100 FPS** | **`5 B/op (0 allocs)`** | 10.000 satırlık tabloda aktif imleç kaydırma (scrolling) ve görünür satır çizimi |
+| **`BenchmarkOneMillionRowVirtualScroll`**| **`~6.8 µs`** | **~147.000 FPS** | **`384 B/op (4 allocs)`** | 1.000.000 satırlık sanal veri kaynağında aktif kaydırma ve görünür alan yönetimi |
+| **`BenchmarkMouseHitTest`** | **`~122 ns`** | **~8.200.000 op/s** | **`0 B/op (0 allocs)`** | 100 tıklama bölgesi üzerinde hiyerarşik uzamsal fare tıklama tespiti |
+| **`BenchmarkAsyncUpdateBurst`** | **`~247 ns`** | **~4.050.000 msg/s** | **`7 B/op (0 allocs)`** | Elm çalışma mimarisinde yüksek verimli asenkron mesaj kuyruğu iletimi |
 
 > [!NOTE]
-> **2027-01-01'de bütün satırlar aynı gün yeniden ölçüldü.** `BenchmarkOneMillionRowVirtualScroll`
+> **2027-01-02'de yeniden ölçüldü.** `BenchmarkTextHeavyFrame` her karede aynı metni
+> çizer; tampon onu artık yeniden bölmek yerine kopyalıyor (önce 34 µs). Değişen
+> metin için [metodolojideki](../benchmark-methodology.md#comparable-workloads)
+> `text-heavy-120x40`'a bakın. `BenchmarkOneMillionRowVirtualScroll`
 > 2,7 ms olarak yayımlanmıştı: benchmark, veri kaynağından o ana kadar geçtiği
 > satır sayısı kadar satır istiyordu ve maliyeti her adımda büyüyordu.
-> Düzeltilince 18 µs tutuyor. Diğer satırların çoğu önceki tablodan biraz daha
+> Düzeltilince 18 µs tuttu; temiz hücrelere yazma hızlanınca 7 µs oldu. Diğer satırların çoğu önceki tablodan biraz daha
 > yavaş; o tablo grapheme cluster'lardan, bağlantılardan ve kaydırma aramasından
 > önceye aitti. `BenchmarkDiff_PartialChanges` daha hızlı, çünkü diff değişmeyen
 > satırları atlıyor (#55). Ayrıntılar

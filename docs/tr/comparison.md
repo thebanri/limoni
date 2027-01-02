@@ -10,7 +10,7 @@
 | **Çift Tampon & Diff** | **Kirli hücre diff'i + adaptif tam akış, `ECH`/`EL`/`REP`, kaydırma bölgeleri (`DECSTBM` + `SU`/`SD`) ve `ICH`/`DCH`**¹ | Yok (tüm string stdout'a dökülür) | Hücre diff + `ECH`/`REP`/`ICH`/`DCH` + kaydırma optimizasyonu | Çift tamponlu diff |
 | **Grapheme Cluster** | **UAX #29 cluster'ları, Unicode 17.0, resmî 766 kırılım testinin tamamı geçiyor** + Mod 2027 isteği; desteklemeyen terminaller için her cluster'dan sonra imleç yeniden konumlanır | `uniseg` | `uniseg` + Mod 2027 müzakeresi | `unicode-width` |
 | **Yetenek Tespiti** | **Çalışma anında sorgulama (XTVERSION, DECRQM, DA1) ve ölçüm**: REP ve grapheme cluster genişliği bir isimden çıkarılmaz, imleci hareket ettirerek test edilir. Ortam değişkenleri yedek olarak kullanılır | Ortam / terminfo | Çalışma anında sorgulama (terminfo'suz) | terminfo / crossterm |
-| **Büyük Veri / Tablolar**| **1M satır sanallaştırma (sürekli kaydırma altında ~18 µs/kare)** | Yüksek GC yükü | v1'e göre iyileştirilmiş | Her karede tüm satırları yeniden kurar — `Table` satır iterator'ının sahibidir |
+| **Büyük Veri / Tablolar**| **1M satır sanallaştırma (sürekli kaydırma altında ~7 µs/kare)** | Yüksek GC yükü | v1'e göre iyileştirilmiş | Her karede tüm satırları yeniden kurar — `Table` satır iterator'ının sahibidir |
 | **3D & Vektör Grafikleri**| **Dahili 3D (OBJ/STL/PLY/GLB), derinlik tamponlu düz/Lambert/Gouraud/doku gölgelendirme; Braille/sekstant noktalarıyla ya da kitty/iTerm2/Sixel üzerinden resim olarak** | Harici eklenti gerekir | Harici eklenti gerekir | Eklenti gerekir |
 | **Erişilebilirlik (A11y)** | **Dahili Semantik Ağaç ve Ekran Okuyucu** | Kısıtlı / Manuel | Kısıtlı / Manuel | Deneysel |
 | **Harici Bağımlılık** | **2 (`golang.org/x/sys`, `golang.org/x/crypto`)** | ~15 dolaylı modül | ~15 dolaylı modül | crates.io grafiği |
@@ -37,7 +37,7 @@
 | **Fare Hit-Testing** | **Otomatik uzamsal sınırlar & z-index yönlendirme** | Yok (manuel koordinat ve karakter hesabı gerekir) |
 | **Ekran Kırpma (Clipping)** | **Hücre seviyesinde dikdörtgensel uzamsal kırpma** | String kesme (bozuk ANSI kaçış dizilerine yol açar) |
 | **Z-Index & Katmanlar** | **Donanım benzeri katman yığını & modal izole** | Satır satır string yamama (`PlaceOverlay`) |
-| **Render Hattı** | **Çift tamponlu ANSI diffing (`~11 µs` seyrek, `~62 µs` tam ekran)** | Tüm terminale string dökme (ekranda titreme yapar) |
+| **Render Hattı** | **Çift tamponlu ANSI diffing (`~11 µs` seyrek, `~64 µs` tam ekran)** | Tüm terminale string dökme (ekranda titreme yapar) |
 | **Geçiş Köprüsü** | **`compat/bubbletea` akıcı stil oluşturucu** | Charm ekosistemi yerel standardı |
 
 ### Neden Sıfır Bellek Tahsisatlı Mimari Önemlidir?

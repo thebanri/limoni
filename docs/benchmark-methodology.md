@@ -140,35 +140,40 @@ v2.4.2 itself, declare `go 1.26.0`.
 #### Comparable workloads
 
 Three runs per implementation, 1,000 frames each, run sequentially on one
-machine: AMD Ryzen 5 5600, Linux 7.4.0, Go 1.27.5, 2027-01-01. The figure is
+machine: AMD Ryzen 5 5600, Linux 7.4.0, Go 1.27.5, 2027-01-02. The figure is
 the median p50 across the three runs; ± is the full spread,
 `(max − min) / median`. Both sides use every encoding they have.
 
 | Workload | Limoni | Ultraviolet | ratio | Limoni bytes/frame | UV bytes/frame |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `typing` | 18.8 µs ±3% | **7.9 µs ±11%** | 0.4× | 9 | **1** |
-| `hundred-layers` | **89.5 µs ±0%** | 329.9 µs ±1% | 3.7× | **701** | 2214 |
-| `virtual-1000000` | **57.2 µs ±0%** | 225.8 µs ±0% | 3.9× | **257** | 262 |
-| `unicode-emoji` | **51.4 µs ±0%** | 204.4 µs ±1% | 4.0× | **2089** | 2505 |
-| `text-heavy-120x40` | **118.6 µs ±0%** | 484.0 µs ±0% | 4.1× | **4969** | 5696 |
-| `log-append` | **45.7 µs ±1%** | 194.6 µs ±1% | 4.3× | 71 | **48** |
-| `resize` | **50.9 µs ±0%** | 258.8 µs ±1% | 5.1× | **2513** | 3014 |
-| `full-redraw-120x40` | **59.2 µs ±4%** | 480.9 µs ±0% | 8.1× | **377** | 6303 |
-| `single-cell-update` | **4.0 µs ±0%** | 52.7 µs ±4% | 13.2× | 7 | **3** |
+| `typing` | **3.2 µs ±2%** | 7.8 µs ±2% | 2.4× | 9 | **1** |
+| `hundred-layers` | **89.0 µs ±0%** | 329.6 µs ±1% | 3.7× | **701** | 2214 |
+| `unicode-emoji` | **41.4 µs ±0%** | 206.4 µs ±1% | 5.0× | **2089** | 2505 |
+| `virtual-1000000` | **42.1 µs ±1%** | 226.0 µs ±3% | 5.4× | **257** | 262 |
+| `text-heavy-120x40` | **90.6 µs ±0%** | 487.8 µs ±0% | 5.4× | **4969** | 5696 |
+| `log-append` | **33.2 µs ±1%** | 197.6 µs ±1% | 6.0× | 71 | **48** |
+| `resize` | **35.8 µs ±0%** | 260.6 µs ±1% | 7.3× | **2513** | 3014 |
+| `full-redraw-120x40` | **55.0 µs ±2%** | 481.6 µs ±2% | 8.8× | **377** | 6303 |
+| `single-cell-update` | **2.1 µs ±23%** | 52.6 µs ±4% | 24.9× | 7 | **3** |
 
 Byte counts were identical across all three runs for every workload and every
 implementation.
 
-**Where Limoni loses.** `typing` is a screen of text in which one line gains a
-letter. Comparing rows of text first, as Bubble Tea does, leaves one row to
-draw; Limoni draws all 24 rows and lets the diff find the letter. Ultraviolet
-also sends fewer bytes for the three smallest changes, because it trusts where
-the last frame left the cursor; Limoni addresses it again in every frame.
+**Where Limoni loses.** In bytes, on the three smallest changes: Ultraviolet
+trusts where the last frame left the cursor, and Limoni addresses it again in
+every frame.
 
-> **Older than the code.** These tables, §2.5's included, predate the change
-> that copies text drawn again at the same place (#154). `typing` is the one it
-> changes most, in Limoni's favour. They stay as they are until every runner
-> has been run again on an idle machine.
+**Text that did not change.** `typing` is a screen of text in which one line
+gains a letter. On 2027-01-01 Limoni lost it, 18.8 µs to 7.9 µs: it split all
+24 rows into grapheme clusters again in every frame, where Bubble Tea compares
+rows of text first and leaves one to draw. Since then the buffer keeps the
+cells a string came out as, and copies them when the same string comes to the
+same place on cleared cells (`core/buffer/memo.go`). Both sides now skip that
+work, so `typing` times what is left. New text gained too, because on cleared
+cells there is no style to merge with and no wide character to cut:
+`text-heavy-120x40`, whose rows are new in every frame, took 118.6 µs before.
+Ratatui keeps nothing of the kind and splits every row, which is most of its
+ratio on `typing`.
 
 #### Workloads that are *not* comparable
 
@@ -176,11 +181,11 @@ Reported by the runner for completeness, never quoted as ratios.
 
 | Workload | Limoni | Ultraviolet | Why |
 | :--- | ---: | ---: | :--- |
-| `table-10000` | 113.2 µs ±0% | 190.5 µs ±1% | Ultraviolet has no table. Limoni draws a grid and moves a selection bar; the other side scrolls plain rows. |
-| `empty-frame` | 0.0 µs ±0% | 0.1 µs ±20% | Both return before doing anything. |
-| `mouse-hit-test` | 0.9 µs ±24% | 52.7 µs ±0% | Limoni has spatial hit-testing; Ultraviolet has none. The figure is a one-line repaint. |
-| `async-update-burst` | 0.1 µs ±27% | 52.6 µs ±0% | Measures Limoni's Elm-runtime dispatch. Ultraviolet has no runtime. |
-| `native-image-capability` | 9.6 µs ±0% | 52.6 µs ±0% | A capability comparison, per [§3](#workload-fairness-caveats). |
+| `table-10000` | 107.4 µs ±0% | 193.1 µs ±0% | Ultraviolet has no table. Limoni draws a grid and moves a selection bar; the other side scrolls plain rows. |
+| `empty-frame` | 0.0 µs ±33% | 0.0 µs ±25% | Both return before doing anything. |
+| `mouse-hit-test` | 0.8 µs ±24% | 53.4 µs ±4% | Limoni has spatial hit-testing; Ultraviolet has none. The figure is a one-line repaint. |
+| `async-update-burst` | 0.1 µs ±7% | 52.6 µs ±3% | Measures Limoni's Elm-runtime dispatch. Ultraviolet has no runtime. |
+| `native-image-capability` | 8.8 µs ±1% | 52.6 µs ±1% | A capability comparison, per [§3](#workload-fairness-caveats). |
 
 #### Withdrawn: 3.3×–37×
 
@@ -210,8 +215,8 @@ terminal program does most.
 Measuring text that changes also found work to do in Limoni: `Paragraph`
 allocated 929 times a frame to wrap it (now none), and the diff wrote cursor
 addresses between words and did not scroll a list whose row numbers changed.
-The table above is after those fixes. Before them `text-heavy-120x40` took
-225 µs, `unicode-emoji` 94 µs, and `virtual-1000000` wrote 706 bytes a frame.
+The table above is after those fixes and the text copy. Before any of them
+`text-heavy-120x40` took 225 µs, `unicode-emoji` 94 µs, and `virtual-1000000` wrote 706 bytes a frame.
 
 #### What these numbers do and do not show
 
@@ -270,15 +275,17 @@ full spread.
 
 | Workload | Limoni | Ratatui 0.30.2 | ratio | Limoni bytes/frame | Ratatui bytes/frame |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `hundred-layers` | **89.5 µs ±0%** | 111.0 µs ±1% | 1.2× | **701** | 1010 |
-| `log-append` | **45.7 µs ±1%** | 100.6 µs ±1% | 2.2× | **71** | 1109 |
-| `virtual-1000000` | **57.2 µs ±0%** | 143.5 µs ±0% | 2.5× | **257** | 731 |
-| `unicode-emoji` | **51.4 µs ±0%** | 133.0 µs ±1% | 2.6× | **2089** | 3778 |
-| `text-heavy-120x40` | **118.6 µs ±0%** | 334.0 µs ±1% | 2.8× | **4969** | 7635 |
-| `full-redraw-120x40` | **59.2 µs ±4%** | 171.2 µs ±1% | 2.9× | **377** | 5828 |
-| `typing` | **18.8 µs ±3%** | 58.9 µs ±1% | 3.1× | **9** | 34 |
-| `resize` | **50.9 µs ±0%** | 208.2 µs ±3% | 4.1× | **2513** | 7153 |
-| `single-cell-update` | **4.0 µs ±0%** | 18.5 µs ±2% | 4.6× | **7** | 32 |
+| `hundred-layers` | **89.0 µs ±0%** | 111.5 µs ±1% | 1.3× | **701** | 1010 |
+| `log-append` | **33.2 µs ±1%** | 101.8 µs ±2% | 3.1× | **71** | 1109 |
+| `full-redraw-120x40` | **55.0 µs ±2%** | 171.0 µs ±1% | 3.1× | **377** | 5828 |
+| `unicode-emoji` | **41.4 µs ±0%** | 130.8 µs ±1% | 3.2× | **2089** | 3778 |
+| `virtual-1000000` | **42.1 µs ±1%** | 143.9 µs ±1% | 3.4× | **257** | 731 |
+| `text-heavy-120x40` | **90.6 µs ±0%** | 329.0 µs ±1% | 3.6× | **4969** | 7635 |
+| `resize` | **35.8 µs ±0%** | 211.1 µs ±2% | 5.9× | **2513** | 7153 |
+| `single-cell-update` | **2.1 µs ±23%** | 18.1 µs ±73% | 8.6× | **7** | 32 |
+| `typing` | **3.2 µs ±2%** | 60.1 µs ±1% | 18.7× | **9** | 34 |
+
+The ±73% is one slow run of three; the other two agree with each other.
 
 Ratatui carries a ~16 µs floor on every workload and never emits fewer than 25
 bytes a frame: `Terminal::draw` resets the back buffer and the backend writes
@@ -291,11 +298,11 @@ draws prepared rows.
 
 | Workload | Limoni | Ratatui 0.30.2 | Why |
 | :--- | ---: | ---: | :--- |
-| `table-10000` | 113.2 µs ±0% | 2707.3 µs ±2% | Structural, not like-for-like. Limoni's `Table` holds its rows and redraws the visible window; Ratatui's `Table` takes ownership of a row iterator, so an application rebuilds all 10,000 rows every frame. That is idiomatic Ratatui, not a harness artifact — but it is a different amount of work. |
-| `empty-frame` | 0.0 µs ±0% | 16.8 µs ±0% | Limoni has a clean-frame fast path keyed off a dirty flag; Ratatui rescans the buffer unconditionally. |
-| `mouse-hit-test` | 0.9 µs ±24% | 21.2 µs ±0% | Limoni has spatial hit-testing; Ratatui has none. The Ratatui figure is a one-block repaint. |
-| `async-update-burst` | 0.1 µs ±27% | 17.2 µs ±0% | Measures Limoni's Elm-runtime dispatch. Ratatui has no runtime to exercise. |
-| `native-image-capability` | 9.6 µs ±0% | 21.6 µs ±3% | Limoni ships graphics protocols in-tree; Ratatui requires a third-party crate. |
+| `table-10000` | 107.4 µs ±0% | 2713.1 µs ±6% | Structural, not like-for-like. Limoni's `Table` holds its rows and redraws the visible window; Ratatui's `Table` takes ownership of a row iterator, so an application rebuilds all 10,000 rows every frame. That is idiomatic Ratatui, not a harness artifact — but it is a different amount of work. |
+| `empty-frame` | 0.0 µs ±33% | 16.8 µs ±0% | Limoni has a clean-frame fast path keyed off a dirty flag; Ratatui rescans the buffer unconditionally. |
+| `mouse-hit-test` | 0.8 µs ±24% | 21.3 µs ±2% | Limoni has spatial hit-testing; Ratatui has none. The Ratatui figure is a one-block repaint. |
+| `async-update-burst` | 0.1 µs ±7% | 16.8 µs ±3% | Measures Limoni's Elm-runtime dispatch. Ratatui has no runtime to exercise. |
+| `native-image-capability` | 8.8 µs ±1% | 21.2 µs ±0% | Limoni ships graphics protocols in-tree; Ratatui requires a third-party crate. |
 
 #### What earlier runners got wrong
 
