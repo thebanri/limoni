@@ -27,6 +27,13 @@ const (
 	compTypeUnsignedShort = 5123
 	compTypeUnsignedInt   = 5125
 	compTypeFloat         = 5126
+
+	// gltfIndexReserve is the most index entries pre-allocated before reading;
+	// larger meshes grow as they are decoded.
+	gltfIndexReserve = 4096
+	maxGLTFVertices  = 10_000_000
+	maxGLTFFaces     = 10_000_000
+	maxTexturePixels = 16_777_216 // 4096x4096
 )
 
 type gltfJSON struct {
@@ -144,7 +151,7 @@ func ParseGLB(data []byte) (Model3D, error) {
 	}
 
 	totalLength := binary.LittleEndian.Uint32(data[8:12])
-	if int(totalLength) > len(data) {
+	if uint64(totalLength) > uint64(len(data)) {
 		return Model3D{}, fmt.Errorf("GLB length header (%d) exceeds file size (%d)", totalLength, len(data))
 	}
 
@@ -153,16 +160,16 @@ func ParseGLB(data []byte) (Model3D, error) {
 	var binChunk []byte
 
 	for offset+8 <= len(data) {
-		chunkLen := int(binary.LittleEndian.Uint32(data[offset : offset+4]))
+		chunkLen := binary.LittleEndian.Uint32(data[offset : offset+4])
 		chunkType := binary.LittleEndian.Uint32(data[offset+4 : offset+8])
 		offset += 8
 
-		if offset+chunkLen > len(data) {
+		if uint64(chunkLen) > uint64(len(data)-offset) {
 			return Model3D{}, fmt.Errorf("chunk extends beyond GLB payload")
 		}
 
-		chunkData := data[offset : offset+chunkLen]
-		offset += chunkLen
+		chunkData := data[offset : offset+int(chunkLen)]
+		offset += int(chunkLen)
 
 		switch chunkType {
 		case chunkJSON:
@@ -238,6 +245,21 @@ type uvCoord struct {
 	u, v float64
 }
 
+func decodeBoundedImage(raw []byte) image.Image {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return nil
+	}
+	if int64(cfg.Width) > maxTexturePixels/int64(cfg.Height) {
+		return nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	return img
+}
+
 func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Model3D, error) {
 	model := Model3D{
 		Name:      sourcePath,
@@ -254,6 +276,9 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 			return nil, gltfAccessor{}, 0, fmt.Errorf("accessor index %d out of range", accIdx)
 		}
 		acc := doc.Accessors[accIdx]
+		if acc.Count < 0 {
+			return nil, acc, 0, fmt.Errorf("accessor %d has negative count %d", accIdx, acc.Count)
+		}
 		if acc.BufferView == nil {
 			return nil, acc, 0, fmt.Errorf("accessor %d has no bufferView", accIdx)
 		}
@@ -265,32 +290,42 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 		if bv.Buffer < 0 || bv.Buffer >= len(buffers) {
 			return nil, acc, 0, fmt.Errorf("buffer index %d out of range", bv.Buffer)
 		}
+		if bv.ByteOffset < 0 || acc.ByteOffset < 0 || bv.ByteLength < 0 || bv.ByteStride < 0 {
+			return nil, acc, 0, fmt.Errorf("bufferView %d has negative offset, length, or stride", bvIdx)
+		}
 		bufData := buffers[bv.Buffer]
-		start := bv.ByteOffset + acc.ByteOffset
-		end := start + bv.ByteLength
-		if start < 0 || start > len(bufData) {
+		if bv.ByteOffset > len(bufData) || acc.ByteOffset > len(bufData)-bv.ByteOffset {
 			return nil, acc, 0, fmt.Errorf("bufferView offset out of range")
 		}
-		if end > len(bufData) {
-			end = len(bufData)
+		viewEnd := len(bufData)
+		if bv.ByteLength < len(bufData)-bv.ByteOffset {
+			viewEnd = bv.ByteOffset + bv.ByteLength
 		}
-		stride := bv.ByteStride
-		return bufData[start:end], acc, stride, nil
+		start := bv.ByteOffset + acc.ByteOffset
+		if start > viewEnd {
+			return nil, acc, 0, fmt.Errorf("bufferView offset out of range")
+		}
+		return bufData[start:viewEnd], acc, bv.ByteStride, nil
 	}
 
 	// Decode all embedded or referenced images
 	decodedImages := make([]image.Image, len(doc.Images))
+	decodedByBV := make(map[int]image.Image)
 	for i, imgDef := range doc.Images {
 		if imgDef.BufferView != nil && *imgDef.BufferView >= 0 && *imgDef.BufferView < len(doc.BufferViews) {
-			bv := doc.BufferViews[*imgDef.BufferView]
+			bvIdx := *imgDef.BufferView
+			if cached, ok := decodedByBV[bvIdx]; ok {
+				decodedImages[i] = cached
+				continue
+			}
+			bv := doc.BufferViews[bvIdx]
 			if bv.Buffer >= 0 && bv.Buffer < len(buffers) {
 				bufData := buffers[bv.Buffer]
-				start := bv.ByteOffset
-				end := start + bv.ByteLength
-				if start >= 0 && end <= len(bufData) {
-					if img, _, err := image.Decode(bytes.NewReader(bufData[start:end])); err == nil {
-						decodedImages[i] = img
-					}
+				if bv.ByteOffset >= 0 && bv.ByteLength >= 0 &&
+					bv.ByteOffset <= len(bufData) && bv.ByteLength <= len(bufData)-bv.ByteOffset {
+					img := decodeBoundedImage(bufData[bv.ByteOffset : bv.ByteOffset+bv.ByteLength])
+					decodedByBV[bvIdx] = img
+					decodedImages[i] = img
 				}
 			}
 		} else if imgDef.URI != "" {
@@ -298,17 +333,13 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 				idx := strings.Index(imgDef.URI, ",")
 				if idx != -1 {
 					if raw, err := base64.StdEncoding.DecodeString(imgDef.URI[idx+1:]); err == nil {
-						if img, _, err := image.Decode(bytes.NewReader(raw)); err == nil {
-							decodedImages[i] = img
-						}
+						decodedImages[i] = decodeBoundedImage(raw)
 					}
 				}
 			} else if baseDir != "" {
 				imgPath := filepath.Join(baseDir, imgDef.URI)
 				if raw, err := os.ReadFile(imgPath); err == nil {
-					if img, _, err := image.Decode(bytes.NewReader(raw)); err == nil {
-						decodedImages[i] = img
-					}
+					decodedImages[i] = decodeBoundedImage(raw)
 				}
 			}
 		}
@@ -332,10 +363,9 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 				posStride = elemSize
 			}
 
-			for i := 0; i < posAcc.Count; i++ {
-				offset := i * posStride
-				if offset+12 > len(posBytes) {
-					break
+			for i, offset := 0, 0; i < posAcc.Count && len(posBytes)-offset >= elemSize; i++ {
+				if len(model.Vertices) >= maxGLTFVertices {
+					return Model3D{}, fmt.Errorf("glTF vertex count exceeds limit (%d)", maxGLTFVertices)
 				}
 				x := math.Float32frombits(binary.LittleEndian.Uint32(posBytes[offset:]))
 				y := math.Float32frombits(binary.LittleEndian.Uint32(posBytes[offset+4:]))
@@ -345,6 +375,10 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 					Y: float64(y),
 					Z: float64(z),
 				})
+				if posStride > len(posBytes)-offset {
+					break
+				}
+				offset += posStride
 			}
 
 			// UV Coordinates (TEXCOORD_0)
@@ -355,14 +389,17 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 					if uvStride < uvElemSize {
 						uvStride = uvElemSize
 					}
-					for i := 0; i < uvAcc.Count; i++ {
-						offset := i * uvStride
-						if offset+8 > len(uvBytes) {
+					for i, offset := 0, 0; i < uvAcc.Count && len(uvBytes)-offset >= uvElemSize; i++ {
+						if len(model.UVs)+len(uvs) >= maxGLTFVertices {
 							break
 						}
 						u := math.Float32frombits(binary.LittleEndian.Uint32(uvBytes[offset:]))
 						v := math.Float32frombits(binary.LittleEndian.Uint32(uvBytes[offset+4:]))
 						uvs = append(uvs, uvCoord{u: float64(u), v: float64(v)})
+						if uvStride > len(uvBytes)-offset {
+							break
+						}
+						offset += uvStride
 					}
 				}
 			}
@@ -416,47 +453,84 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 					return baseColor
 				}
 
+				if math.IsNaN(u) || math.IsInf(u, 0) || math.IsNaN(v) || math.IsInf(v, 0) {
+					return baseColor
+				}
+
 				// Wrap / clamp UV coordinates
 				u = u - math.Floor(u)
 				v = v - math.Floor(v)
 
 				px := bounds.Min.X + int(u*float64(bw-1))
 				py := bounds.Min.Y + int(v*float64(bh-1))
+				if px < bounds.Min.X {
+					px = bounds.Min.X
+				} else if px >= bounds.Max.X {
+					px = bounds.Max.X - 1
+				}
+				if py < bounds.Min.Y {
+					py = bounds.Min.Y
+				} else if py >= bounds.Max.Y {
+					py = bounds.Max.Y - 1
+				}
 
 				r, g, b, _ := primImage.At(px, py).RGBA()
 				return cell.NewColorRGB(uint8(r>>8), uint8(g>>8), uint8(b>>8))
 			}
 
 			// Indices / Faces
+			addedVerts := len(model.Vertices) - vertexOffset
 			if prim.Indices != nil {
 				idxBytes, idxAcc, _, err := getAccessorBytes(*prim.Indices)
 				if err != nil {
 					return Model3D{}, err
 				}
 
-				indices := make([]int, 0, idxAcc.Count)
+				var idxElemSize int
 				switch idxAcc.ComponentType {
 				case compTypeUnsignedByte:
-					for i := 0; i < idxAcc.Count && i < len(idxBytes); i++ {
-						indices = append(indices, int(idxBytes[i]))
-					}
+					idxElemSize = 1
 				case compTypeUnsignedShort:
-					for i := 0; i < idxAcc.Count && (i+1)*2 <= len(idxBytes); i++ {
-						indices = append(indices, int(binary.LittleEndian.Uint16(idxBytes[i*2:])))
-					}
+					idxElemSize = 2
 				case compTypeUnsignedInt:
-					for i := 0; i < idxAcc.Count && (i+1)*4 <= len(idxBytes); i++ {
-						indices = append(indices, int(binary.LittleEndian.Uint32(idxBytes[i*4:])))
+					idxElemSize = 4
+				}
+
+				var indices []int
+				if idxElemSize > 0 {
+					// idxAcc.Count is a claim in the JSON header; bound it to what
+					// idxBytes actually holds and reserve only a modest prefix.
+					count := min(idxAcc.Count, len(idxBytes)/idxElemSize)
+					indices = make([]int, 0, min(count, gltfIndexReserve))
+					switch idxAcc.ComponentType {
+					case compTypeUnsignedByte:
+						for i := 0; i < count; i++ {
+							indices = append(indices, int(idxBytes[i]))
+						}
+					case compTypeUnsignedShort:
+						for i := 0; i < count; i++ {
+							indices = append(indices, int(binary.LittleEndian.Uint16(idxBytes[i*2:])))
+						}
+					case compTypeUnsignedInt:
+						for i := 0; i < count; i++ {
+							raw := uint64(binary.LittleEndian.Uint32(idxBytes[i*4:]))
+							if raw >= uint64(addedVerts) {
+								indices = append(indices, -1)
+							} else {
+								indices = append(indices, int(raw))
+							}
+						}
 					}
 				}
 
 				for i := 0; i+2 < len(indices); i += 3 {
 					i0, i1, i2 := indices[i], indices[i+1], indices[i+2]
 					if i0 < 0 || i1 < 0 || i2 < 0 ||
-						vertexOffset+i0 >= len(model.Vertices) ||
-						vertexOffset+i1 >= len(model.Vertices) ||
-						vertexOffset+i2 >= len(model.Vertices) {
+						i0 >= addedVerts || i1 >= addedVerts || i2 >= addedVerts {
 						continue
+					}
+					if len(model.Faces) >= maxGLTFFaces {
+						return Model3D{}, fmt.Errorf("glTF face count exceeds limit (%d)", maxGLTFFaces)
 					}
 
 					model.Faces = append(model.Faces, []int{
@@ -482,10 +556,9 @@ func buildModelFromGLTF(doc *gltfJSON, buffers [][]byte, sourcePath string) (Mod
 				}
 			} else {
 				// Non-indexed triangles
-				added := len(model.Vertices) - vertexOffset
-				for i := 0; i+2 < added; i += 3 {
-					if vertexOffset+i+2 >= len(model.Vertices) {
-						break
+				for i := 0; i+2 < addedVerts; i += 3 {
+					if len(model.Faces) >= maxGLTFFaces {
+						return Model3D{}, fmt.Errorf("glTF face count exceeds limit (%d)", maxGLTFFaces)
 					}
 
 					model.Faces = append(model.Faces, []int{
