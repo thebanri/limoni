@@ -370,9 +370,6 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 			if cw == 0 {
 				continue // Controls and stray zero-width code points take no cell.
 			}
-			if first, _ := utf8.DecodeRuneInString(cluster); first == utf8.RuneError {
-				break
-			}
 			content, w = cell.ClusterContent(cluster, cw), cw
 		}
 		if uint16(w) > limitX-currX {
