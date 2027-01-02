@@ -165,6 +165,11 @@ draw; Limoni draws all 24 rows and lets the diff find the letter. Ultraviolet
 also sends fewer bytes for the three smallest changes, because it trusts where
 the last frame left the cursor; Limoni addresses it again in every frame.
 
+> **Older than the code.** These tables, §2.5's included, predate the change
+> that copies text drawn again at the same place (#154). `typing` is the one it
+> changes most, in Limoni's favour. They stay as they are until every runner
+> has been run again on an idle machine.
+
 #### Workloads that are *not* comparable
 
 Reported by the runner for completeness, never quoted as ratios.
