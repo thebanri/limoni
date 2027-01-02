@@ -44,6 +44,20 @@ a patch bump (`v0.x.y`) does not.
 - `BarChart` draws a value a hair under a whole number as that number:
   2.99999 was truncated to 2.
 
+## [v0.17.1] — 2027-01-02
+
+A security fix for every application that shows Markdown or links it did not
+write. Every version from v0.8.0 to v0.17.0 is affected.
+
+### Security
+
+- A link address with a control character in it is refused (`cell.Link`
+  returns 0), and its text is drawn without a link. The address is written
+  inside an OSC 8 sequence, and a control character ended the sequence early:
+  the rest of it reached the terminal as commands. A Markdown document from
+  someone else could so write to the clipboard of whoever looked at it, with
+  no click, in a terminal with hyperlinks and OSC 52.
+
 ## [v0.17.0] — 2026-11-26
 
 ### Breaking
@@ -1346,7 +1360,8 @@ already existed; nothing here changes what an application can do.
 ## v0.1.0 – v0.1.8
 See the [GitHub releases](https://github.com/thebanri/limoni/releases).
 
-[Unreleased]: https://github.com/thebanri/limoni/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/thebanri/limoni/compare/v0.17.1...HEAD
+[v0.17.1]: https://github.com/thebanri/limoni/compare/v0.17.0...v0.17.1
 [v0.17.0]: https://github.com/thebanri/limoni/compare/v0.16.0...v0.17.0
 [v0.16.0]: https://github.com/thebanri/limoni/compare/v0.15.0...v0.16.0
 [v0.15.0]: https://github.com/thebanri/limoni/compare/v0.14.0...v0.15.0
