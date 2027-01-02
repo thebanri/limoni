@@ -349,13 +349,24 @@ func (u *ui) led(r *racer, answer string, now time.Time) bool {
 	case c.rounds > maxRounds:
 		u.say(fmt.Sprintf("%s has given parts out %d times. F3 shows the next ones.", r.name, maxRounds))
 		u.notify("squeeze", fmt.Sprintf("%s has given parts out %d times. Let it go on?", r.name, maxRounds))
-	case ask == "every", ask == "" && !c.agreed:
+	case ask == "every", ask == "" && !c.agreed, len(u.unasked(r)) > 0:
 		u.say(r.name + " has a plan. F3 shows it; nobody gets a part before you say so.")
 		u.notify("squeeze", r.name+"'s plan waits for your OK")
 	default:
 		u.agree(r)
 	}
 	return true
+}
+
+// unasked is the links of r's plan to agents that would do their part
+// without asking: the user sees each.
+func (u *ui) unasked(r *racer) (out []*link) {
+	for _, p := range r.crew.plan {
+		if l := u.linkOf(r, p.to, partLink); l != nil && u.asks(l) {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // agree gives the parts of r's plan out.
@@ -473,7 +484,17 @@ func (u *ui) gather(lead *racer) {
 				}
 			}
 			b.WriteString("\nLook the work over. Give the next parts out in a ```squeeze block as before, or finish it yourself. Once the whole job is done and checked, end with a line that says only DONE.")
-			lead.inbox = append(lead.inbox, message{text: b.String(), goal: lead.aim()})
+			m := message{text: b.String(), said: b.String(), goal: lead.aim()}
+			for _, s := range said { // what they say can come from a hostile file or page
+				if l := u.linkOf(s.to, lead, reportLink); l != nil && u.asks(l) {
+					m.via = l
+					u.held = append(u.held, m)
+					u.say(lead.name + " runs commands without asking. F3 shows what it is about to be told.")
+					u.notify("squeeze", "The answers for "+lead.name+" wait for your OK")
+					return
+				}
+			}
+			lead.inbox = append(lead.inbox, m)
 		})
 	}()
 }

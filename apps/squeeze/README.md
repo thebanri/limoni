@@ -54,7 +54,10 @@ squeeze                       # outside a git repository: your old chats, from e
 - **Together (`Tab` on the setup screen):** how the agents of a job work.
   *Race*: each does the whole job alone. *Lead*: the first is told who the
   others are and answers with a part for each. You see the plan in the inbox:
-  `y` gives the parts out, `n` has it plan again. Each agent starts from the
+  `y` gives the parts out, `n` has it plan again. The next plans go out by
+  themselves, but not to an agent that runs commands unasked (agy, opencode):
+  you see each, and, if the lead is one, the answers before it gets them, until
+  `t` says there is no need to ask. Each agent starts from the
   lead's work, in its own worktree; once all have stopped, their work is merged
   into the lead's worktree and the lead gets their answers, what the check said
   and what did not merge. It gives out the next parts, or finishes the job
@@ -172,7 +175,8 @@ squeeze                       # outside a git repository: your old chats, from e
   along the rope when an answer is handed over. An agent that runs commands
   unasked (a racer's agy or opencode) gets nothing you have not seen: the
   answer waits on the board, `c` hands it over, and `t` on a link says there is
-  no need to ask from then on. A pair linked both ways works in turns until one ends its answer with
+  no need to ask from then on. Only with "A lead's plan: goes out by itself" in
+  the settings does a team go on without you from the start. A pair linked both ways works in turns until one ends its answer with
   a line that says only DONE, or after 8 hand-overs, when it waits for you
   (`c` goes on). Nothing is typed into an agent that is working, that asks you
   something, or in which you have a prompt half written.

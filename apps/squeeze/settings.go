@@ -125,7 +125,7 @@ func (u *ui) settings() []setting {
 					n := cycle([]int{0, 1, 2, 3, 5, 8}, p.fixes(), d)
 					u.setProj(func(p *projectConfig) { p.Fixes = &n })
 				}, nil},
-			{"A lead's plan", plan[p.Plan], "Who gives the parts of a job out: see Teams.",
+			{"A lead's plan", plan[p.Plan], "Parts for agents that run commands unasked (agy, opencode) wait each time, unless it goes out by itself.",
 				func(d int) {
 					u.setProj(func(p *projectConfig) { p.Plan = cycle([]string{"", "every", "never"}, p.Plan, d) })
 				}, nil},
@@ -186,7 +186,7 @@ var keyList = [][2]string{
 	{"↑ ↓", "pick an agent"}, {"Enter", "type into it"}, {"1-5", "its tabs: chat, changes, check…"}, {"m", "merge its changes"}, {"l", "link it to another"}, {"s", "two agents side by side"}, {"t", "run the check"}, {"x", "close the agent"},
 	{"Tab", "next workspace"}, {"q", "quit"},
 	{"", "In the inbox"},
-	{"y  n", "allow or refuse what the agent asks"}, {"r", "answer it in a line"}, {"c  d", "copy the command; with cd before it"},
+	{"y  n", "allow or refuse what the agent asks, or what is to go to it"}, {"t", "no need to ask before that again"}, {"r", "answer it in a line"}, {"c  d", "copy the command; with cd before it"},
 	{"", "On the board"},
 	{"l", "link to another"}, {"e", "what the other does with the answer"}, {"v", "only answers that pass the check"}, {"g", "give a job"},
 	{"s", "send the last answer now"}, {"c", "hand over what waits for you"}, {"t", "no need to ask"}, {"p", "pause"}, {"d", "unlink"}, {"S", "keep as a team"},

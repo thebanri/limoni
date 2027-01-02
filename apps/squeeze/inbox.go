@@ -270,6 +270,8 @@ func (u *ui) inboxKey(k limoni.KeyEvent, plain bool) {
 		u.allow(r)
 	case plain && k.Ch == 'n':
 		u.deny(r)
+	case plain && k.Ch == 't' && u.canTrust(r):
+		u.allowAll(r)
 	case plain && k.Ch == 'r':
 		u.reply(r)
 	case plain && k.Ch == 'b' && u.heldFor(r) != nil:
@@ -293,9 +295,44 @@ func (u *ui) allow(r *racer) {
 		u.agree(r)
 	case u.canAllow(r):
 		u.press(r, "1", " runs it.")
+	case u.heldFor(r) != nil:
+		u.letGo(func(m message) bool { return m.via.to == r })
 	default:
 		u.say("Nothing here to say yes to. Enter opens its chat.")
 	}
+}
+
+// canTrust reports whether what waits for the user's OK to go out could go by
+// itself from now on.
+func (u *ui) canTrust(r *racer) bool {
+	if r.crew != nil && len(r.crew.plan) > 0 {
+		return len(u.unasked(r)) > 0
+	}
+	m := u.heldFor(r)
+	return m != nil && u.asks(m.via)
+}
+
+// allowAll says yes to r, and to all that goes the same way after it.
+func (u *ui) allowAll(r *racer) {
+	if r.crew != nil && len(r.crew.plan) > 0 {
+		for _, l := range u.unasked(r) {
+			l.trusted = true
+		}
+		u.agree(r)
+		return
+	}
+	for _, m := range u.held {
+		if m.via.to != r {
+			continue
+		}
+		m.via.trusted = true
+		for _, l := range u.links { // the answers of a crew come as one
+			if m.via.kind == reportLink && l.kind == reportLink && l.to == r {
+				l.trusted = true
+			}
+		}
+	}
+	u.letGo(func(m message) bool { return m.via.to == r })
 }
 
 func (u *ui) deny(r *racer) {
@@ -467,7 +504,11 @@ func (u *ui) drawWanted(f *limoni.Frame, box limoni.Rect, now time.Time) {
 	y++
 	if plans {
 		u.drawPlan(r, line, int(w))
-		line(limoni.Style{}, span{fmt.Sprintf("From then on they work by themselves, for up to %d rounds. F1 has you asked every time.", maxRounds), dim})
+		then := fmt.Sprintf("From then on they work by themselves, for up to %d rounds. F1 has you asked every time.", maxRounds)
+		if ls := u.unasked(r); len(ls) > 0 {
+			then = ls[0].to.name + " runs commands without asking, so you see each plan with a part for it. t: no need to ask from now on."
+		}
+		line(limoni.Style{}, span{then, dim})
 		y++
 	}
 	for i, c := range ws {
@@ -496,7 +537,7 @@ func (u *ui) drawWanted(f *limoni.Frame, box limoni.Rect, now time.Time) {
 		y++
 	}
 	if m := u.heldFor(r); m != nil {
-		line(limoni.Style{}, span{m.via.from.name + " wrote this for it. On the board, c hands it over.", yellow})
+		line(limoni.Style{}, span{m.via.from.name + " wrote this for it. y hands it over.", yellow})
 		for _, text := range wrap(m.said, int(w)) {
 			line(limoni.Style{}, span{text, limoni.Style{}})
 		}
@@ -521,6 +562,11 @@ func (u *ui) drawWanted(f *limoni.Frame, box limoni.Rect, now time.Time) {
 		bs = append([]btn{{"y", "Give them out", func() { u.allow(r) }}, {"n", "Another plan", func() { u.deny(r) }}}, bs...)
 	case u.canAllow(r):
 		bs = append([]btn{{"y", "Allow", func() { u.allow(r) }}, {"n", "Refuse", func() { u.deny(r) }}}, bs...)
+	case u.heldFor(r) != nil:
+		bs = append([]btn{{"y", "Hand it over", func() { u.allow(r) }}}, bs...)
+	}
+	if u.canTrust(r) {
+		bs = slices.Insert(bs, 1, btn{"t", "No need to ask", func() { u.allowAll(r) }})
 	}
 	u.flowButtons(f, limoni.NewRect(x, bottom+1, w, 1), bs)
 }

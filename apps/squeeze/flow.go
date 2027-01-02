@@ -73,6 +73,15 @@ func (u *ui) dropLink(l *link) {
 	u.links = slices.DeleteFunc(u.links, func(o *link) bool { return o == l })
 	via := func(m message) bool { return m.via == l }
 	l.to.inbox = slices.DeleteFunc(l.to.inbox, via)
+	if l.kind == reportLink { // it holds the answers of the others too
+		if i := slices.IndexFunc(u.links, func(o *link) bool { return o.kind == reportLink && o.to == l.to }); i >= 0 {
+			for j := range u.held {
+				if u.held[j].via == l {
+					u.held[j].via = u.links[i]
+				}
+			}
+		}
+	}
 	u.held = slices.DeleteFunc(u.held, via)
 	if u.boardL == l {
 		u.boardL = nil
@@ -190,7 +199,7 @@ func (u *ui) pass(l *link, answer string, now time.Time, asked bool) {
 		u.notify("squeeze", "The agents have handed the job over "+fmt.Sprint(maxHops)+" times. Look in, or let them go on.")
 		return
 	}
-	if l.to.free && !l.trusted && !asked {
+	if u.asks(l) && !asked {
 		u.held = append(u.held, m)
 		u.say(l.to.name + " runs commands without asking. On the board, c hands it what " + l.from.name + " wrote, t does so from now on.")
 		u.notify("squeeze", l.from.name+"'s answer waits for your OK before it goes to "+l.to.name)
@@ -199,9 +208,20 @@ func (u *ui) pass(l *link, answer string, now time.Time, asked bool) {
 	u.send(m, now)
 }
 
+// asks reports whether the user is to see what goes along l first: its
+// receiver would do what it says unasked.
+func (u *ui) asks(l *link) bool {
+	return l.to.free && !l.trusted && (l.kind == "" || u.proj().Plan != "never")
+}
+
 // send puts m in the inbox it is for, with the work if its link brings it.
 func (u *ui) send(m message, now time.Time) {
 	l := m.via
+	if l.kind == reportLink { // all the crew's, and shown as they came
+		m.via = nil
+		l.to.inbox = append(l.to.inbox, m)
+		return
+	}
 	if !l.files || l.from.job < 0 || l.to.job < 0 {
 		l.to.inbox = append(l.to.inbox, m)
 		u.moved(l, m, now)
@@ -244,18 +264,25 @@ func (u *ui) trust(l *link) {
 		return
 	}
 	u.say(l.to.name + " gets what " + l.from.name + " writes, without your OK.")
-	u.goOn()
+	u.letGo(func(m message) bool { return m.via == l })
 }
 
 // goOn lets what was held go on, for another maxHops.
-func (u *ui) goOn() {
+func (u *ui) goOn() { u.letGo(func(message) bool { return true }) }
+
+func (u *ui) letGo(which func(message) bool) {
+	var stay []message
 	for _, m := range u.held {
+		if !which(m) {
+			stay = append(stay, m)
+			continue
+		}
 		if m.hops > maxHops {
 			m.hops = 1
 		}
 		u.send(m, time.Now())
 	}
-	u.held = nil
+	u.held = stay
 }
 
 // sendLast hands over from's last answer now, as when the link is newer
