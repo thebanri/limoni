@@ -39,6 +39,7 @@ func TestHandshakeRefinesCapabilities(t *testing.T) {
 
 // A terminal that answers DECRQM with "not recognised" loses the guess.
 func TestHandshakeTurnsOffWhatTheTerminalLacks(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("LIMONI_NO_SYNC", "")
 	t.Setenv("LIMONI_PROBE", "")
 	term, b := handshakeTerminal(t, "\x1b[?2026;0$y\x1b[?2027;0$y\x1b[?1;2c")
