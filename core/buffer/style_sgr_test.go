@@ -29,10 +29,10 @@ func TestAppendStyleRawEmitsOnlyTheChange(t *testing.T) {
 			s.Modifier |= cell.ModifierBold | cell.ModifierDim | cell.ModifierItalic | cell.ModifierUnderline |
 				cell.ModifierBlink | cell.ModifierReverse | cell.ModifierHidden | cell.ModifierStrikethrough |
 				cell.ModifierDoubleUnderline | cell.ModifierUndercurl
-		}), "\x1b[1;2;3;4;5;7;8;9;21;4:3m"},
+		}), "\x1b[1;2;3;4;5;7;8;9;21m\x1b[4:3m"},
 		{"one added to one kept", with(func(s *cell.Style) { s.Modifier |= cell.ModifierBold }),
 			with(func(s *cell.Style) { s.Modifier |= cell.ModifierBold | cell.ModifierItalic }), "\x1b[3m"},
-		{"removed modifier resets, then restores colour and the rest",
+		{"removed modifier is turned off alone when that is shorter",
 			with(func(s *cell.Style) {
 				s.Modifier |= cell.ModifierBold | cell.ModifierItalic
 				s.Fg = cell.NewColorANSI(2)
@@ -40,10 +40,10 @@ func TestAppendStyleRawEmitsOnlyTheChange(t *testing.T) {
 			with(func(s *cell.Style) {
 				s.Modifier |= cell.ModifierItalic
 				s.Fg = cell.NewColorANSI(2)
-			}), "\x1b[0m\x1b[38;5;2m\x1b[3m"},
+			}), "\x1b[22m"},
 	}
 	for _, c := range cases {
-		out, got := appendStyleRaw(nil, c.cur, c.tgt, true, true)
+		out, got := appendStyle(nil, c.cur, c.tgt, true, true, false, nil)
 		if string(out) != c.want {
 			t.Errorf("%s: %q, want %q", c.name, out, c.want)
 		}
@@ -61,8 +61,8 @@ func TestAppendStyleRawResetKeepsTheLink(t *testing.T) {
 	tgt.Reset()
 	cur.Link, tgt.Link = 7, 7
 	cur.Modifier |= cell.ModifierBold
-	out, got := appendStyleRaw(nil, cur, tgt, true, true)
-	if string(out) != "\x1b[0m" || got.Link != 7 {
+	out, got := appendStyle(nil, cur, tgt, true, true, true, nil)
+	if string(out) != "\x1b[m" || got.Link != 7 {
 		t.Fatalf("out %q link %d, want a bare reset and link 7", out, got.Link)
 	}
 }

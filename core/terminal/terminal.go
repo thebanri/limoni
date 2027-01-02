@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/thebanri/limoni/animation"
@@ -513,6 +514,9 @@ func (t *Terminal) Draw(fn func(f *Frame)) error {
 	return t.present(t0)
 }
 
+// shortFrame is the longest frame sent without a synchronized update.
+const shortFrame = 128
+
 // present finishes a frame whose cells are in the front buffer: it applies
 // the transition and the debug overlay, places images, and writes the diff.
 func (t *Terminal) present(t0 time.Time) error {
@@ -570,7 +574,17 @@ func (t *Terminal) present(t0 time.Time) error {
 	// The cursor waits at the end of the band; its first row is as many rows
 	// up as the band takes at this width, which after a width change is not
 	// the height it was drawn with: the terminal wrapped or joined its rows.
+	diffOpts := t.diffOptions()
+	diffOpts.InlineRows = bandRows
 	if t.inline > 0 && t.inlineParked {
+		// The band is still where the last frame left it.
+		if diffOpts.InlineChanged = !sizeChanged && !bandMoved; diffOpts.InlineChanged && slices.Equal(t.front.Content, t.back.Content) {
+			t.front.IsDirty = false
+			t.writeBuf = t.writeBuf[:0]
+			t.lastFrameDuration = time.Since(t0)
+			t.copyWidgetStats()
+			return nil
+		}
 		t.writeBuf = buffer.InlineUp(t.writeBuf, buffer.InlineVisualRows(t.inlineExt, t.front.Area.Width))
 		t.inlineParked = false
 	}
@@ -604,8 +618,6 @@ func (t *Terminal) present(t0 time.Time) error {
 
 	// ── STEP 1: the cells ──
 	var diffErr error
-	diffOpts := t.diffOptions()
-	diffOpts.InlineRows = bandRows
 	if t.inline > 0 {
 		// Inline frames are emitted relative to the cursor, because the row the
 		// application starts on moves whenever the terminal scrolls.
@@ -694,12 +706,11 @@ func (t *Terminal) present(t0 time.Time) error {
 		}
 	}
 
-	if len(t.writeBuf) == bodyStart {
-		t.writeBuf = t.writeBuf[:0]
-	}
-
-	// Close the synchronized update.
-	if syncWrapped && len(t.writeBuf) > 0 {
+	// Close the synchronized update. A frame as short as a typed letter reaches
+	// the terminal in one piece and cannot tear: it goes without the 16 bytes.
+	if body := len(t.writeBuf) - bodyStart; body <= shortFrame {
+		t.writeBuf = append(t.writeBuf[:0], t.writeBuf[bodyStart:]...)
+	} else if syncWrapped {
 		t.writeBuf = append(t.writeBuf, "\x1b[?2026l"...)
 	}
 

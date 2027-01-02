@@ -68,6 +68,11 @@ func diffInline(front, back *Buffer, out []byte, opts DiffOptions, park bool) ([
 		if y > 0 {
 			out = append(out, "\r\n"...)
 		}
+		// The last row is always drawn: a parked cursor waits at its end.
+		if row := int(y) * int(width); opts.InlineChanged && y < height-1 &&
+			rowsEqual(front.Content[row:row+int(width)], back.Content[row:row+int(width)]) {
+			continue
+		}
 		out, currentStyle = appendInlineRow(out, front, y, currentStyle, opts)
 	}
 

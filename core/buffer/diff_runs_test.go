@@ -30,7 +30,9 @@ func TestEraseCharCompressesBlankRuns(t *testing.T) {
 	area := cell.NewRect(0, 0, 120, 40)
 	front, back := NewBuffer(area), NewBuffer(area)
 	fill(back, 3, 0, 40, 'x', cell.Style{})
+	fill(back, 3, 50, 60, 'x', cell.Style{})
 	fill(front, 3, 0, 40, ' ', cell.Style{})
+	fill(front, 3, 50, 60, 'x', cell.Style{}) // not blank to the end, or EL is shorter
 
 	out, err := DiffWithOptions(front, back, nil, DiffOptions{EraseChar: true})
 	if err != nil {

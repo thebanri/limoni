@@ -274,12 +274,20 @@ func applyScroll(out []byte, back *Buffer, m scrollMatch) []byte {
 		k = -k
 	}
 
-	out = append(out, "\x1b[0m\x1b["...)
-	out = strconv.AppendInt(out, int64(top+1), 10)
-	out = append(out, ';')
-	out = strconv.AppendInt(out, int64(bottom+1), 10)
-	out = append(out, "r\x1b["...)
-	out = strconv.AppendInt(out, int64(k), 10)
+	out = append(out, "\x1b[m"...)
+	// The whole screen scrolls without margins.
+	region := top > 0 || bottom < int(back.Area.Height)-1
+	if region {
+		out = append(out, "\x1b["...)
+		out = strconv.AppendInt(out, int64(top+1), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(bottom+1), 10)
+		out = append(out, 'r')
+	}
+	out = append(out, "\x1b["...)
+	if k > 1 {
+		out = strconv.AppendInt(out, int64(k), 10)
+	}
 	if m.shift > 0 {
 		out = append(out, 'S')
 	} else {
@@ -287,7 +295,9 @@ func applyScroll(out []byte, back *Buffer, m scrollMatch) []byte {
 	}
 	// Reset the margins. DECSTBM also homes the cursor; the diff that
 	// follows positions it before every write anyway.
-	out = append(out, "\x1b[r"...)
+	if region {
+		out = append(out, "\x1b[r"...)
+	}
 
 	var blank cell.Cell
 	blank.Reset()

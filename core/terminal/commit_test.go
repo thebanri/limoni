@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"testing"
@@ -250,5 +251,53 @@ func TestCommitNeedsInline(t *testing.T) {
 	}
 	if err := term.Commit(1, widgets.NewLabel("x")); err != ErrNotInline {
 		t.Errorf("full screen Commit = %v, want ErrNotInline", err)
+	}
+}
+
+// A frame of an inline band sends the rows that changed, and nothing when
+// none did; commits and changing heights in between leave the screen right.
+func TestInlineSendsOnlyChangedRows(t *testing.T) {
+	term, io := newInlineTerminal(t, 30, 9, 5)
+	sent := func(lines ...string) string {
+		t.Helper()
+		before := len(io.Output())
+		if err := term.Draw(drawLines(lines...)); err != nil {
+			t.Fatal(err)
+		}
+		return string(io.Output()[before:])
+	}
+	sent("one", "two", "three", "four", "five")
+	if out := sent("one", "two", "three", "four", "five"); out != "" {
+		t.Errorf("an unchanged band sent %q", out)
+	}
+	if out := sent("one", "TWO", "three", "four", "five"); !strings.Contains(out, "TWO") || strings.Contains(out, "one") || strings.Contains(out, "three") ||
+		!strings.Contains(out, "five") { // the cursor waits at the end of the last row
+		t.Errorf("one changed row sent %q", out)
+	}
+
+	rng := rand.New(rand.NewPCG(5, 6))
+	term.SetInlineFit(true)
+	var want, lines []string
+	for i := range 300 {
+		if rng.IntN(5) == 0 {
+			want = append(want, "message "+strconv.Itoa(i))
+			if err := term.Commit(1, widgets.NewLabel(want[len(want)-1])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rng.IntN(8) == 0 || lines == nil {
+			lines = make([]string, 1+rng.IntN(5))
+		}
+		for y := range lines {
+			if lines[y] == "" || rng.IntN(4) == 0 {
+				lines[y] = strings.Repeat("row ", 1+rng.IntN(5)) + strconv.Itoa(rng.IntN(100))
+			}
+		}
+		sent(lines...)
+		v := newLineTerm(30, 9)
+		v.feed(string(io.Output()))
+		if got, all := v.lines(), append(append([]string{}, want...), lines...); strings.Join(got, "\n") != strings.Join(all, "\n") {
+			t.Fatalf("frame %d: terminal shows\n%q\nwant\n%q", i, got, all)
+		}
 	}
 }

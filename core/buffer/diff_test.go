@@ -63,17 +63,14 @@ func TestDiffStyleTransitions(t *testing.T) {
 	out := make([]byte, 0, 1024)
 	out, _ = Diff(front, back, out, true, true)
 
-	// Expected: cursor (\x1b[1;1H) + Fg RGB (\x1b[38;2;255;0;0m) + Bold (\x1b[1m) + 'B' + Reset style at frame end (\x1b[0m)
+	// Expected: cursor home, colour and bold in one SGR, 'B', reset at the frame's end
 	if !bytes.Contains(out, []byte("B")) {
 		t.Errorf("Output is missing the character: %q", string(out))
 	}
-	if !bytes.Contains(out, []byte("\x1b[38;2;255;0;0m")) {
+	if !bytes.Contains(out, []byte("\x1b[38;2;255;0;0;1m")) {
 		t.Errorf("Output is missing the color code: %q", string(out))
 	}
-	if !bytes.Contains(out, []byte("\x1b[1m")) {
-		t.Errorf("Output is missing the Bold code: %q", string(out))
-	}
-	if !bytes.HasSuffix(out, []byte("\x1b[0m")) {
+	if !bytes.HasSuffix(out, []byte("\x1b[m")) {
 		t.Errorf("Output is missing the style reset code at the end of the frame: %q", string(out))
 	}
 }
@@ -96,9 +93,9 @@ func TestDiffModifierRemoval(t *testing.T) {
 	out := make([]byte, 0, 1024)
 	out, _ = Diff(front, back, out, true, true)
 
-	// Going from the bold 'A' to the plain 'B', the output must contain \x1b[0m (reset).
-	// Full output: \x1b[1;1H\x1b[1mA\x1b[0mB
-	expected := "\x1b[1;1H\x1b[1mA\x1b[0mB"
+	// Going from the bold 'A' to the plain 'B', the output must contain \x1b[m (reset).
+	// Full output: \x1b[H\x1b[1mA\x1b[mB
+	expected := "\x1b[H\x1b[1mA\x1b[mB"
 	if !bytes.Equal(out, []byte(expected)) {
 		t.Errorf("Expected output: %q, got: %q", expected, string(out))
 	}
