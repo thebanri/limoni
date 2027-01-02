@@ -20,7 +20,7 @@
 
 > **Bubble Tea v2 sütunu hakkında:** bu satırlar Limoni'nin kendi ölçümlerinden değil, üst akış dokümantasyonundan alınmıştır. Charm, render motorunu hücre tabanlı diff yapan [Ultraviolet](https://github.com/charmbracelet/ultraviolet) üzerine yeniden inşa etti; dolayısıyla Limoni'nin **v1**'e karşı açtığı mimari fark **v2** için olduğu gibi geçerli değildir.
 >
-> Ultraviolet burada **ölçülüyor**. Karşılaştırılabilir dokuz iş yükünün sekizinde Limoni 3,7–13 kat daha hızlı, dokuzuncusunda (bir ekran metnin altına yazılan tek harf) 2,4 kat daha yavaş; bayt sayıları çoğunlukla birbirine yakın ([§2.4](../benchmark-methodology.md#24-ultraviolet)). Daha önce yayımlanan 3,3–37 kat [geri çekildi](../benchmark-methodology.md#withdrawn-3337): iki taraf farklı ekranlar çiziyordu. Bu bir **Bubble Tea v2 sonucu değildir**: bir v2 programı ayrıca kendi çalışma zamanını, mesaj dağıtımını ve view kurulumunu da öder; bunların hiçbiri burada ölçülmüyor. Bu depodaki hiçbir koşucu Bubble Tea v2'yi link etmiyor, dolayısıyla v2'nin kendisine karşı her performans iddiasını kanıtlanmamış sayın.
+> [Yayımlanan Ultraviolet sonuçları](../benchmark-methodology.md#24-ultraviolet) yalnızca render motorunu kapsar. Koşucular farklı ekranlar çizdiği için önceki karşılaştırma [geri çekildi](../benchmark-methodology.md#withdrawn-3337). [Bubble Tea v2.0.9 koşucusu](../benchmark-methodology.md#27-bubble-tea-v2) program döngüsünü, mesaj dağıtımını ve görünüm oluşturmayı da ölçer. Sonuçları ayrı raporlanır.
 
 ## 🍋 Limoni Composable (Lego UI) vs. 🎀 Charm Lip Gloss **v1**
 

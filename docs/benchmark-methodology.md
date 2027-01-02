@@ -16,16 +16,19 @@ where the comparison is currently out of date.
 | :--- | :--- | :--- |
 | Limoni | this commit | ✅ Current |
 | Bubble Tea | **v1.3.10** | ⚠️ **Stale.** Bubble Tea v2 rebuilt its renderer on [Ultraviolet](https://github.com/charmbracelet/ultraviolet). v1 numbers do not describe v2. |
-| Bubble Tea v2 | — | ❌ **Not measured.** No runner links it. The renderer it is built on is measured instead; see the row below and [§2.4](#24-ultraviolet). |
+| Bubble Tea v2 | **v2.0.9** | Full program and renderer available in the [v2 runner](#27-bubble-tea-v2). No published ratios here yet. |
 | Ultraviolet | **v0.0.0-20260910203606** | ✅ **Measured** via `uv.TerminalRenderer`, fed as Bubble Tea v2.4.2 feeds it. [§2.4](#24-ultraviolet); three runs, one machine. |
 | Ratatui | **0.30.2** | ✅ **Measured** on a rebuilt runner. [§2.5](#25-ratatui); three runs, one machine. |
 
 **Consequence:** any README statement comparing Limoni's rendering architecture to
 "Bubble Tea" or "Lip Gloss" without a version qualifier should be read as
-**"Bubble Tea v1 / Lip Gloss v1"**. Claims against v2 are *not* backed by the
-numbers in this repository. The README tables are labelled accordingly.
+**"Bubble Tea v1 / Lip Gloss v1"**. The published tables predate the
+[Bubble Tea v2 runner](#27-bubble-tea-v2).
 
-Tracking work to close this gap is listed in [§6](#6-open-work).
+The historical `full-redraw-120x40` rows in §2.4 and §2.5 used different
+colours. Limoni emitted default colours, Ratatui used indexed colours and
+Ultraviolet used RGB. The ratios for those rows are withheld. The runners
+now draw the same RGB colours and check them in the emulator.
 
 ---
 
@@ -56,12 +59,13 @@ claim.
 
 ### 2.2 Cross-framework runners (`benchmarks/runners/`)
 
-Three standalone programs execute the same named workloads and emit JSON:
+Each runner reads the workload manifest and emits JSON.
 
 | Runner | Path | Toolchain |
 | :--- | :--- | :--- |
 | Limoni | `benchmarks/runners/limoni` | this module |
-| Bubble Tea | `benchmarks/runners/bubbletea` | separate Go module |
+| Bubble Tea v1 | `benchmarks/runners/bubbletea` | separate Go module |
+| Bubble Tea v2 | `benchmarks/runners/bubbletea-v2` | separate Go module (Go ≥ 1.25 for `testing/synctest`) |
 | Ratatui | `benchmarks/runners/ratatui` | Cargo crate |
 | Ultraviolet | `benchmarks/runners/ultraviolet` | separate Go module (needs Go ≥ 1.25) |
 
@@ -71,32 +75,32 @@ Three standalone programs execute the same named workloads and emit JSON:
 > compares different amounts of work and should not be quoted as a like-for-like
 > speedup. §2.4 explains what was done about it.
 
-To reproduce the published comparison, use the script — it builds each runner,
-executes all three three times in sequence, and prints the median p50 per
-workload with its run-to-run spread, suppressing every ratio the runners mark
-non-comparable:
+The comparison script builds Limoni, Ratatui, Ultraviolet and Bubble Tea v2
+and checks that their screens match. It then runs each three times in
+sequence and prints the median p50 per workload
+with its run-to-run spread. It omits ratios for non-comparable workloads.
 
 ```bash
 ./benchmarks/compare.sh
 ```
 
-Individually:
+To run individual commands from the repository root, create the output
+directory first.
 
-```bash
+```sh
+mkdir -p benchmark-results
 go run ./benchmarks/runners/limoni -output benchmark-results/limoni.json
 
-cd benchmarks/runners/bubbletea && go mod download && \
-  go run . -output ../../../benchmark-results/bubbletea.json
+go -C benchmarks/runners/bubbletea-v2 test -count=1 -run '^TestReport$' . \
+  -args -output "$PWD/benchmark-results/bubbletea-v2.json"
 
-cd benchmarks/runners/ratatui && \
-  cargo run --release -- ../../../benchmark-results/ratatui.json
-
-cd benchmarks/runners/ultraviolet && \
-  go run . -output ../../../benchmark-results/ultraviolet.json
+go -C benchmarks/runners/bubbletea run . -output "$PWD/benchmark-results/bubbletea.json"
+cargo run --release --manifest-path benchmarks/runners/ratatui/Cargo.toml -- benchmark-results/ratatui.json
+go -C benchmarks/runners/ultraviolet run . -output "$PWD/benchmark-results/ultraviolet.json"
 ```
 
-Each report carries a `comparable` flag per workload. A `false` there means a
-ratio against that workload would mislead, and the reason is given in §2.4/§2.5.
+The comparison script checks the `comparable` flag in each competitor's
+report. Sections 2.4, 2.5 and 2.7 explain the exclusions.
 
 ### 2.3 Comparison dashboard
 
@@ -153,7 +157,7 @@ the median p50 across the three runs; ± is the full spread,
 | `text-heavy-120x40` | **90.6 µs ±0%** | 487.8 µs ±0% | 5.4× | **4969** | 5696 |
 | `log-append` | **33.2 µs ±1%** | 197.6 µs ±1% | 6.0× | 71 | **48** |
 | `resize` | **35.8 µs ±0%** | 260.6 µs ±1% | 7.3× | **2513** | 3014 |
-| `full-redraw-120x40` | **55.0 µs ±2%** | 481.6 µs ±2% | 8.8× | **377** | 6303 |
+| `full-redraw-120x40` | **55.0 µs ±2%** | 481.6 µs ±2% | — (colours differed) | 377 | 6303 |
 | `single-cell-update` | **2.1 µs ±23%** | 52.6 µs ±4% | 24.9× | 7 | **3** |
 
 Byte counts were identical across all three runs for every workload and every
@@ -222,10 +226,10 @@ The table above is after those fixes and the text copy. Before any of them
 
 - **They are one machine and one day.**
 - **Per-frame cost matters less for a Bubble Tea app than the ratios suggest.**
-  Such a program renders when its model changes, not on a timer.
+  Several model changes can share one render tick.
 - **Byte counts are the more interesting column.** Emitted bytes, not CPU
-  time, decide how a program feels over SSH. There the two are close, with
-  `full-redraw` and `hundred-layers` the exceptions.
+  time, decide how a program feels over SSH. The counts are close on most
+  comparable screens, with `hundred-layers` the main exception.
 - **Allocation counts are not directly comparable** and are omitted above:
   Limoni's runner reuses buffers it owns, and the other allocates a `Cell` per
   glyph because that is Ultraviolet's API shape.
@@ -277,7 +281,7 @@ full spread.
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `hundred-layers` | **89.0 µs ±0%** | 111.5 µs ±1% | 1.3× | **701** | 1010 |
 | `log-append` | **33.2 µs ±1%** | 101.8 µs ±2% | 3.1× | **71** | 1109 |
-| `full-redraw-120x40` | **55.0 µs ±2%** | 171.0 µs ±1% | 3.1× | **377** | 5828 |
+| `full-redraw-120x40` | **55.0 µs ±2%** | 171.0 µs ±1% | — (colours differed) | 377 | 5828 |
 | `unicode-emoji` | **41.4 µs ±0%** | 130.8 µs ±1% | 3.2× | **2089** | 3778 |
 | `virtual-1000000` | **42.1 µs ±1%** | 143.9 µs ±1% | 3.4× | **257** | 731 |
 | `text-heavy-120x40` | **90.6 µs ±0%** | 329.0 µs ±1% | 3.6× | **4969** | 7635 |
@@ -395,10 +399,45 @@ gaining a line: 1,189 bytes become
 125 for an 80×24 frame (`core/buffer/vt_test.go`), and the diff with the
 option on handles that case in 29 µs (`BenchmarkDiff_ScrollRegions_LogScroll`).
 
+### 2.7 Bubble Tea v2
+
+The runner links `charm.land/bubbletea/v2` v2.0.9, the newest stable release
+that builds with the repository's Go 1.25 toolchain. It reports the selected
+module version in `environment.target`. The numbers in §2.4 still describe
+Ultraviolet alone.
+
+Bubble Tea renders on a ticker. Sending a burst of updates can collapse
+several views into one frame. Waiting for each tick in real time would put a
+floor of about 16.7 ms on a frame at 60 Hz.
+
+The runner starts one `tea.Program` per workload in a Go
+[`testing/synctest`](https://pkg.go.dev/testing/synctest) bubble and discards
+its initial blank screen. For each frame it sends one message, waits for
+`Update` and `View` to finish, advances virtual time by one tick, then waits
+for the renderer to finish. This also works when a frame emits zero bytes,
+as can happen when typing a trailing space.
+
+The benchmark clock runs **outside** the bubble. It measures elapsed time
+from sending the frame request to receiving the ANSI bytes in memory,
+including channel transfers and synchronization. The same program handles
+the ten warmup frames and the 1,000 measured frames. This measures the cost
+of driving and rendering a frame. It excludes the timer delay and terminal I/O.
+Advancing ticks can change CPU scheduling and cache reuse. These timings
+cannot predict CPU usage at a real frame rate.
+
+The nine text screens checked by `benchmarks/runners/screens` are comparable.
+The other five workloads report `comparable: false`. A blank view emits a
+clear sequence, the table lacks Limoni's grid and selection, and a one-line
+repaint stands in for mouse hit testing, asynchronous dispatch and native
+images. The comparison script omits ratios for these five cases.
+
+See the [runner instructions](../benchmarks/runners/README.md#bubble-tea-v2)
+to generate the report or compare the actual terminal output.
+
 ## 3. Workloads
 
 The cross-framework runners implement these scenarios. A scenario is only
-comparable across frameworks when all three runners implement it in the
+comparable across frameworks when both runners in a pair implement it in the
 idiomatic style of their own framework — not when one is hand-optimised.
 
 | Workload | What it exercises |
@@ -506,15 +545,9 @@ because latency on shared CI runners is too noisy to gate on. See the
 
 To make the cross-framework comparison current again:
 
-1. **Add a Bubble Tea v2 runner — a real one.** What exists today measures
-   Ultraviolet, the renderer underneath v2, and is now labelled as such
-   ([§2.4](#24-ultraviolet)). A genuine v2 runner would depend on
-   `charm.land/bubbletea/v2` and drive `Model`/`Update`/`View` through the
-   program loop, so the runtime and view construction are in the measurement
-   too. Its API differs from v1 (`View()` returns a `tea.View` struct;
-   `tea.KeyMsg` splits into `tea.KeyPressMsg`/`tea.KeyReleaseMsg`), so this is a
-   port rather than a version bump. Keep the v1 runner for historical continuity
-   and report all three columns.
+1. ~~**Add a Bubble Tea v2 runner.**~~ The [v2 runner](#27-bubble-tea-v2)
+   drives a full program. The v1 runner remains available for historical
+   comparisons. Publishing same-host v2 results is still open.
 2. ~~**Bump the Ratatui runner to 0.30.**~~ Done — see [§2.5](#25-ratatui). Most
    of the work was in the harness, which was measuring fabricated byte counts
    and two scenes that did not match their Limoni counterparts. The 0.30 backend

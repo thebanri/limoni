@@ -1,6 +1,6 @@
 # Performans ve Kıyaslamalar (Benchmarks)
 
-> 📐 **Önce [`docs/benchmark-methodology.md`](../benchmark-methodology.md) dosyasını okuyun.** Hangi sürümlerin ölçüldüğünü, harness'ın neyi yakalayıp neyi yakalamadığını ve hangi iddiaların henüz kanıtlanmadığını açıklar. Çapraz-framework koşucuları **Ratatui 0.30.2**, **Ultraviolet** (Bubble Tea v2 ve Lip Gloss v2'nin altındaki hücre render motoru) ve **Bubble Tea v1.3.10**'u hedefliyor. **Bubble Tea v2 koşucusu yoktur**: burada hiçbir şey onu link etmiyor, dolayısıyla bu depodaki hiçbir iddia v2'nin kendisi hakkında değildir.
+> 📐 **Önce [`docs/benchmark-methodology.md`](../benchmark-methodology.md) dosyasını okuyun.** Hangi sürümlerin ölçüldüğünü, harness'ın neyi yakalayıp neyi yakalamadığını ve hangi iddiaların henüz kanıtlanmadığını açıklar. Karşılaştırma betiği Limoni, Ratatui 0.30.2, Ultraviolet ve [Bubble Tea v2.0.9](../benchmark-methodology.md#27-bubble-tea-v2) koşucularını çalıştırır. Aşağıdaki sonuçlar v2 koşucusu eklenmeden önce ölçüldü. Bubble Tea v1.3.10 koşucusunu ayrıca çalıştırabilirsiniz.
 
 Limoni, standart sanal terminal ortamında (120×40 hücre = 4.800 hücre) gerçek dirty diffing, kısmi güncellemeler, sanal kaydırma ve bellek tahsisatlarını ölçen kapsamlı bir kıyaslama paketine sahiptir.
 
@@ -12,7 +12,7 @@ go test ./core/buffer -run '^$' -bench . -benchmem
 # Widget ve Düzen kıyaslamaları
 go test ./benchmarks -run '^$' -bench . -benchmem
 
-# Çapraz-framework karşılaştırması: her koşucuyu derler, üçünü de üçer kez
+# Karşılaştırma betiği dört koşucuyu derler, her birini üç kez
 # çalıştırır, medyan gecikmeyi koşular arası yayılımla raporlar ve koşucuların
 # karşılaştırılamaz işaretlediği her oranı gizler. Ratatui için Rust gerekir.
 ./benchmarks/compare.sh

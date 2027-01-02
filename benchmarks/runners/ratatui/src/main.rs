@@ -443,10 +443,10 @@ fn render_scene(
             // instead made Ratatui emit 25 bytes a frame against Limoni's 4897
             // — a difference in the workload, not in the engines.
             let glyph = char::from(b'A' + (step % 26) as u8);
-            let fg = Color::Indexed(((step * 3) % 256) as u8);
+            let fg = Color::Rgb(((step * 3) % 256) as u8, 200, 120);
             let buffer = frame.buffer_mut();
             for y in area.top()..area.bottom() {
-                let bg = Color::Indexed((y % 256) as u8);
+                let bg = Color::Rgb(20, 20, (y % 256) as u8);
                 for x in area.left()..area.right() {
                     if let Some(cell) = buffer.cell_mut((x, y)) {
                         cell.set_char(glyph).set_fg(fg).set_bg(bg);
@@ -549,6 +549,8 @@ fn percentile(sorted: &[u128], pct: usize) -> u128 {
 }
 
 fn main() -> io::Result<()> {
+    // Keep the in-memory ANSI workload independent of the caller's NO_COLOR.
+    ratatui::crossterm::style::force_color_output(true);
     let output = env::args().nth(1).unwrap_or_else(|| "ratatui.json".into());
 
     let manifest_path = [
