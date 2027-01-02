@@ -10,12 +10,26 @@ a patch bump (`v0.x.y`) does not.
 
 ### Changed
 
+- Frames take fewer bytes. Through a real terminal, 120×30: a letter typed into
+  a form 55 → 39, a log gaining a line 75 → 45, a clock 70 → 50. Short frames go
+  without the 16 bytes of synchronized output; colours and modifiers share one
+  SGR, and one modifier is turned off alone; the cursor goes to a row below by
+  the shortest way; a whole screen scrolls without margins.
+- An inline band (`WithInline`) sends only the rows that changed, and nothing
+  when none did. It sent them all in every frame: a letter typed into a
+  coloured band of ten rows, 2,010 → 355 bytes.
 - The cross-framework benchmarks measure Bubble Tea v2.0.9 itself, its program
   and its renderer (#151, #164), and the
   [published tables](docs/benchmark-methodology.md#27-bubble-tea-v2) have it.
 - The full-redraw scene drew no colours on Limoni's side, so the 377 bytes a
   frame and the 8.8× and 3.1× published for it compared different screens. With
   the same colours it is 1,036 bytes, 8.7× and 3.2× (#164).
+
+### Fixed
+
+- Blank cells in reverse video, underlined or struck through are written, not
+  erased: terminals erase with the background alone, so a row selected with
+  reverse video lost its padding once the selection moved.
 
 ## [v0.18.0] — 2027-01-02
 

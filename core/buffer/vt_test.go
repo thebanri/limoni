@@ -18,17 +18,17 @@ type vt struct {
 	t          *testing.T
 	w, h       int
 	cells      []rune
-	styled     []bool // cell written while an SGR other than reset was active
+	styles     []cell.Style // as SGR set them; an erased cell keeps the background alone
+	style      cell.Style
 	x, y       int
 	top, bot   int
-	sgrActive  bool
 	last       rune
 	scrollUsed int
 	shiftsUsed int
 }
 
 func newVT(t *testing.T, w, h int) *vt {
-	v := &vt{t: t, w: w, h: h, cells: make([]rune, w*h), styled: make([]bool, w*h), bot: h - 1}
+	v := &vt{t: t, w: w, h: h, cells: make([]rune, w*h), styles: make([]cell.Style, w*h), bot: h - 1}
 	for i := range v.cells {
 		v.cells[i] = ' '
 	}
@@ -43,7 +43,49 @@ func (v *vt) load(b *Buffer) {
 		if r == 0 || r == cell.RuneContinuation {
 			r = ' '
 		}
-		v.cells[i] = r
+		v.cells[i], v.styles[i] = r, c.Style
+	}
+}
+
+// erase blanks a cell in the current background, which is all ECH, EL and a
+// scroll paint: xterm, VTE and Alacritty leave reverse and underline out.
+func (v *vt) erase(i int) { v.cells[i], v.styles[i] = ' ', cell.Style{Bg: v.style.Bg} }
+
+func (v *vt) sgr(params string) {
+	nums := strings.Split(params, ";")
+	num := func(i int) uint8 { n, _ := strconv.Atoi(nums[i]); return uint8(n) }
+	color := func(i *int) cell.Color {
+		if nums[*i+1] == "5" {
+			*i += 2
+			return cell.NewColorANSI(num(*i))
+		}
+		*i += 4
+		return cell.NewColorRGB(num(*i-2), num(*i-1), num(*i))
+	}
+	on := map[string]cell.Modifier{"1": cell.ModifierBold, "2": cell.ModifierDim, "3": cell.ModifierItalic, "4": cell.ModifierUnderline, "5": cell.ModifierBlink,
+		"7": cell.ModifierReverse, "8": cell.ModifierHidden, "9": cell.ModifierStrikethrough, "21": cell.ModifierDoubleUnderline, "4:3": cell.ModifierUndercurl}
+	off := map[string]cell.Modifier{"22": cell.ModifierBold | cell.ModifierDim, "23": cell.ModifierItalic,
+		"24": cell.ModifierUnderline | cell.ModifierDoubleUnderline | cell.ModifierUndercurl, "25": cell.ModifierBlink,
+		"27": cell.ModifierReverse, "28": cell.ModifierHidden, "29": cell.ModifierStrikethrough}
+	for i := 0; i < len(nums); i++ {
+		switch n := nums[i]; {
+		case n == "" || n == "0":
+			v.style = cell.Style{}
+		case n == "38":
+			v.style.Fg = color(&i)
+		case n == "48":
+			v.style.Bg = color(&i)
+		case n == "39":
+			v.style.Fg = cell.Color(0)
+		case n == "49":
+			v.style.Bg = cell.Color(0)
+		case on[n] != 0:
+			v.style.Modifier |= on[n]
+		case off[n] != 0:
+			v.style.Modifier &^= off[n]
+		default:
+			v.t.Fatalf("unmodelled SGR %q", params)
+		}
 	}
 }
 
@@ -52,7 +94,10 @@ func (v *vt) put(r rune) {
 		return // the diff never relies on autowrap
 	}
 	v.cells[v.y*v.w+v.x] = r
-	v.styled[v.y*v.w+v.x] = v.sgrActive
+	v.styles[v.y*v.w+v.x] = v.style
+	if cell.RuneWidth(r) == 2 && v.x+1 < v.w {
+		v.cells[v.y*v.w+v.x+1], v.styles[v.y*v.w+v.x+1] = ' ', v.style
+	}
 	v.last = r
 	v.x += max(1, cell.RuneWidth(r))
 }
@@ -62,11 +107,11 @@ func (v *vt) scroll(n int) { // positive: up (SU)
 	for i := 0; i < abs(n); i++ {
 		if n > 0 {
 			copy(v.cells[v.top*w:v.bot*w], v.cells[(v.top+1)*w:(v.bot+1)*w])
-			copy(v.styled[v.top*w:v.bot*w], v.styled[(v.top+1)*w:(v.bot+1)*w])
+			copy(v.styles[v.top*w:v.bot*w], v.styles[(v.top+1)*w:(v.bot+1)*w])
 			v.fillRow(v.bot)
 		} else {
 			copy(v.cells[(v.top+1)*w:(v.bot+1)*w], v.cells[v.top*w:v.bot*w])
-			copy(v.styled[(v.top+1)*w:(v.bot+1)*w], v.styled[v.top*w:v.bot*w])
+			copy(v.styles[(v.top+1)*w:(v.bot+1)*w], v.styles[v.top*w:v.bot*w])
 			v.fillRow(v.top)
 		}
 	}
@@ -74,8 +119,7 @@ func (v *vt) scroll(n int) { // positive: up (SU)
 
 func (v *vt) fillRow(y int) {
 	for x := 0; x < v.w; x++ {
-		v.cells[y*v.w+x] = ' '
-		v.styled[y*v.w+x] = v.sgrActive
+		v.erase(y*v.w + x)
 	}
 }
 
@@ -84,6 +128,10 @@ func (v *vt) feed(out []byte) {
 		switch out[i] {
 		case '\r':
 			v.x = 0
+			i++
+			continue
+		case '\b':
+			v.x--
 			i++
 			continue
 		case '\n':
@@ -135,37 +183,41 @@ func (v *vt) feed(out []byte) {
 		switch final {
 		case 'H':
 			v.y, v.x = arg(0, 1)-1, arg(1, 1)-1
+		case 'B':
+			v.y = min(v.y+arg(0, 1), v.h-1)
 		case 'C':
 			v.x += arg(0, 1)
 		case 'm':
-			v.sgrActive = !(params == "" || params == "0")
+			v.sgr(params)
 		case 'X':
 			for k := 0; k < arg(0, 1) && v.x+k < v.w; k++ {
-				v.cells[v.y*v.w+v.x+k] = ' '
-				v.styled[v.y*v.w+v.x+k] = v.sgrActive
+				v.erase(v.y*v.w + v.x + k)
 			}
 		case 'K':
 			for x := v.x; x < v.w; x++ {
-				v.cells[v.y*v.w+x] = ' '
+				v.erase(v.y*v.w + x)
 			}
 		case 'b':
 			for k := 0; k < arg(0, 1); k++ {
 				v.put(v.last)
 			}
 		case '@', 'P': // ICH, DCH: shift the rest of the row, open blanks
-			if v.sgrActive {
+			if v.style != (cell.Style{}) {
 				v.t.Error("inserted or deleted with a style active: the opened cells take its background")
 			}
-			n, row := arg(0, 1), v.cells[v.y*v.w:(v.y+1)*v.w]
+			n, at := arg(0, 1), v.y*v.w
+			row, styles := v.cells[at:at+v.w], v.styles[at:at+v.w]
 			if final == '@' {
 				copy(row[v.x+n:], row[v.x:v.w-n])
+				copy(styles[v.x+n:], styles[v.x:v.w-n])
 				for x := v.x; x < v.x+n; x++ {
-					row[x] = ' '
+					v.erase(at + x)
 				}
 			} else {
 				copy(row[v.x:], row[v.x+n:])
+				copy(styles[v.x:], styles[v.x+n:])
 				for x := v.w - n; x < v.w; x++ {
-					row[x] = ' '
+					v.erase(at + x)
 				}
 			}
 			v.shiftsUsed++
@@ -173,7 +225,7 @@ func (v *vt) feed(out []byte) {
 			v.top, v.bot = arg(0, 1)-1, arg(1, v.h)-1
 			v.x, v.y = 0, 0
 		case 'S', 'T':
-			if v.sgrActive {
+			if v.style != (cell.Style{}) {
 				v.t.Error("scrolled with a style active: the new rows take its background")
 			}
 			n := arg(0, 1)
@@ -188,13 +240,25 @@ func (v *vt) feed(out []byte) {
 	}
 }
 
+// look is the part of a style that shows: the foreground of a space does not,
+// unless something is drawn with it.
+func look(r rune, s cell.Style) cell.Style {
+	if r == ' ' {
+		s.Modifier &= cell.ModifierReverse | cell.ModifierUnderline | cell.ModifierDoubleUnderline | cell.ModifierUndercurl | cell.ModifierStrikethrough
+		if s.Modifier == 0 {
+			s.Fg = cell.Color(0)
+		}
+	}
+	return s
+}
+
 func (v *vt) matches(b *Buffer) (int, int, bool) {
 	for i, c := range b.Content {
 		r := c.Content
 		if r == 0 || r == cell.RuneContinuation {
 			r = ' '
 		}
-		if v.cells[i] != r {
+		if v.cells[i] != r || look(r, v.styles[i]) != look(r, c.Style) {
 			return i % v.w, i / v.w, false
 		}
 	}

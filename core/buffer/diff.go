@@ -54,6 +54,9 @@ type DiffOptions struct {
 	// InlineRows draws only the first rows of an inline frame (DiffInline);
 	// zero draws them all.
 	InlineRows uint16
+	// InlineChanged skips the rows of an inline frame that back already has.
+	// The caller sets it when the band is on the screen as back says.
+	InlineChanged bool
 }
 
 // minEraseRun and minRepeatRun are the lengths at which a control sequence
@@ -61,6 +64,7 @@ type DiffOptions struct {
 // at a single digit, so a run of four blanks breaks even and five wins.
 const (
 	minEraseRun  = 5
+	minEraseLine = 4 // with EL, which takes no count
 	minRepeatRun = 5
 )
 
@@ -262,8 +266,8 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 			// Run compression. A row of identical cells is common — padding,
 			// cleared regions, rules, fills — and writing it literally is the
 			// single largest avoidable cost in the emitted stream.
-			isBlank := frontCell.Content == ' ' || frontCell.Content == 0
-			if (isBlank && opts.EraseChar) || (!isBlank && opts.RepeatChar) {
+			isBlank := erasable(frontCell)
+			if (isBlank && opts.EraseChar) || (!isBlank && opts.RepeatChar && frontCell.Content >= ' ') {
 				run := uint16(1)
 				for nx := x + 1; nx <= uint16(last); nx++ {
 					nIdx := int(y)*int(width) + int(nx)
@@ -280,8 +284,9 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 
 				glyphWidth := cell.RuneWidth(frontCell.Content)
 
+				toEnd := opts.EraseChar && isBlank && run >= minEraseLine && blankToEnd(front.Content[idx:int(y)*int(width)+int(width)])
 				switch {
-				case opts.EraseChar && isBlank && run >= minEraseRun:
+				case toEnd || opts.EraseChar && isBlank && run >= minEraseRun:
 					if cursorX != x || cursorY != y {
 						out = appendMove(out, front, cursorX, cursorY, x, y, currentStyle, unsure)
 						unsure = false
@@ -290,14 +295,16 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 						out, currentStyle = appendStyle(out, currentStyle, frontCell.Style, trueColor, colors256, links, front.StyleCache)
 					}
 					out = append(out, "\x1b["...)
-					out = strconv.AppendInt(out, int64(run), 10)
-					out = append(out, 'X')
-					// ECH erases in place and leaves the cursor where it was,
-					// so the next write has to reposition.
-					cursorX, cursorY = 9999, 9999
-					for i := uint16(0); i < run; i++ {
-						back.Content[int(y)*int(width)+int(x+i)] = *frontCell
+					if toEnd {
+						out = append(out, 'K')
+						run = width - x
+					} else {
+						out = strconv.AppendInt(out, int64(run), 10)
+						out = append(out, 'X')
 					}
+					// ECH erases in place and leaves the cursor where it was.
+					cursorX, cursorY = x, y
+					copy(back.Content[idx:idx+int(run)], front.Content[idx:idx+int(run)])
 					x += run - 1
 					continue
 
@@ -316,7 +323,7 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 					unsure = unsure || frontCell.Content > '~'
 					cursorX, cursorY = x+run, y
 					if cursorX >= width {
-						cursorX, cursorY = 9999, 9999
+						cursorX = 9999 // waiting to wrap: only the row is known
 					}
 					for i := uint16(0); i < run; i++ {
 						back.Content[int(y)*int(width)+int(x+i)] = *frontCell
@@ -352,7 +359,10 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 			}
 
 			cursorX += uint16(w)
-			if cursorX >= width || (cell.IsCluster(frontCell.Content) && !opts.ClusterWidths) {
+			if cursorX >= width {
+				cursorX = 9999 // waiting to wrap: only the row is known
+			}
+			if cell.IsCluster(frontCell.Content) && !opts.ClusterWidths {
 				// A terminal without mode 2027 may advance by a different
 				// amount for a cluster, so its cursor position is unknown
 				// and the next write addresses its cell explicitly.
@@ -381,6 +391,17 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 	return out, nil
 }
 
+// blankToEnd reports whether the rest of a row is blank in one style, which EL
+// erases in three bytes however long it is.
+func blankToEnd(rest []cell.Cell) bool {
+	for i := range rest {
+		if !erasable(&rest[i]) || rest[i].Style != rest[0].Style {
+			return false
+		}
+	}
+	return true
+}
+
 // shortGap is the longest run of unchanged cells written again rather than
 // jumped over: a move along the row (CUF) is four bytes or more.
 const shortGap = 4
@@ -391,9 +412,55 @@ const shortGap = 4
 // both are shorter than CUP, which names the row and the column.
 // A cx of 9999 is an unknown cursor, and unsure one that may be off.
 func appendMove(out []byte, front *Buffer, cx, cy, x, y uint16, style cell.Style, unsure bool) []byte {
+	if !unsure && cy < y && y-cy <= maxLineFeeds {
+		return appendMoveDown(out, front, cx, cy, x, y, style)
+	}
 	if unsure || cy != y || cx >= x {
 		return appendCursor(out, x, y)
 	}
+	return appendForward(out, front, cx, x, y, style)
+}
+
+// maxLineFeeds is how many rows appendMoveDown goes down: past it an address
+// is as short.
+const maxLineFeeds = 3
+
+// appendMoveDown brings the cursor to a row a little below it in whichever way
+// is shortest: straight down and back a few columns, as from one number of a
+// column to the next; to the start of the row and along it; or an address.
+// A line feed comes only after a carriage return, because a terminal that
+// still translates newlines would return the cursor anyway.
+func appendMoveDown(out []byte, front *Buffer, cx, cy, x, y uint16, style cell.Style) []byte {
+	start := len(out)
+	out = appendCursor(out, x, y)
+	best := len(out) - start
+	if back := int(cx) - int(x); cx != 9999 && back >= 0 && back <= 3 && 3+back+int(min(y-cy-1, 1)) < best {
+		out = append(out[:start], "\x1b["...)
+		if y-cy > 1 {
+			out = appendUint16(out, y-cy)
+		}
+		out = append(out, 'B')
+		for range back {
+			out = append(out, '\b')
+		}
+		best = len(out) - start
+	}
+	mid := len(out)
+	out = append(out, '\r')
+	for range y - cy {
+		out = append(out, '\n')
+	}
+	if x > 0 {
+		out = appendForward(out, front, 0, x, y, style)
+	}
+	if len(out)-mid < best {
+		return append(out[:start], out[mid:]...)
+	}
+	return out[:mid]
+}
+
+// appendForward moves along row y from column cx to x.
+func appendForward(out []byte, front *Buffer, cx, x, y uint16, style cell.Style) []byte {
 	if x-cx <= shortGap {
 		row := int(y) * int(front.Area.Width)
 		gap := front.Content[row+int(cx) : row+int(x)]
@@ -422,6 +489,15 @@ func appendMove(out []byte, front *Buffer, cx, cy, x, y uint16, style cell.Style
 // it a candidate for erasure rather than a literal write.
 func isBlankCell(c *cell.Cell) bool {
 	return c.Content == ' ' || c.Content == 0 || c.Content < 32 || c.Content == 0x7F
+}
+
+// erasable reports whether ECH or EL draws a cell: they paint the background
+// alone, so a blank in reverse video or with a line through or under it has to
+// be written. kitty and tmux showed a selected row without its padding.
+func erasable(c *cell.Cell) bool {
+	const drawn = cell.ModifierReverse | cell.ModifierUnderline | cell.ModifierDoubleUnderline |
+		cell.ModifierUndercurl | cell.ModifierStrikethrough
+	return isBlankCell(c) && c.Style.Modifier&drawn == 0
 }
 
 // DiffFullStream executes Case B: continuous stream redraw for high-churn frames (dirtyRatio >= 0.45).
@@ -505,7 +581,7 @@ func diffFullStream(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, 
 			// three bytes replace the whole tail of the row. EL erases with
 			// the current background, so it is only safe when every remaining
 			// cell shares one style.
-			if opts.EraseChar && isBlankCell(frontCell) {
+			if opts.EraseChar && erasable(frontCell) {
 				tailStyle := frontCell.Style
 				tailBlank := true
 				for checkX := x + 1; checkX < width; checkX++ {
@@ -527,7 +603,7 @@ func diffFullStream(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, 
 			// Repeat a run of one glyph. REP advances the cursor exactly as
 			// writing the glyph that many times would, so the sequential
 			// stream stays aligned.
-			if opts.RepeatChar && !isBlankCell(frontCell) && !cell.IsCluster(frontCell.Content) && cell.RuneWidth(frontCell.Content) == 1 {
+			if opts.RepeatChar && frontCell.Content >= ' ' && !erasable(frontCell) && !cell.IsCluster(frontCell.Content) && cell.RuneWidth(frontCell.Content) == 1 {
 				run := uint16(1)
 				for nx := x + 1; nx < width; nx++ {
 					if front.Content[rowOffset+int(nx)] != *frontCell {
@@ -584,12 +660,17 @@ func diffFullStream(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, 
 	return out, nil
 }
 
-// AppendCursor appends cursor positioning escape sequence (\x1b[row;colH) to out.
+// AppendCursor appends the cursor position sequence (\x1b[row;colH) to out,
+// without a column or row of one at its end, which is what it defaults to.
 func AppendCursor(out []byte, x, y uint16) []byte {
 	out = append(out, "\x1b["...)
-	out = appendUint16(out, y+1)
-	out = append(out, ';')
-	out = appendUint16(out, x+1)
+	if x > 0 || y > 0 {
+		out = appendUint16(out, y+1)
+	}
+	if x > 0 {
+		out = append(out, ';')
+		out = appendUint16(out, x+1)
+	}
 	return append(out, 'H')
 }
 
@@ -685,156 +766,127 @@ func appendStyle(out []byte, cur, target cell.Style, trueColor, colors256, links
 
 	// If we are resetting anyway, we can use the cached target bytes directly!
 	if (cur.Modifier & ^target.Modifier) != 0 {
-		out = append(out, "\x1b[0m"...)
-		cached := getStyleBytes(target, trueColor, colors256, cache)
-		out = append(out, cached...)
-		return out, target
+		return appendStyleLess(out, cur, target, trueColor, colors256, cache), target
 	}
 
 	// Otherwise, do standard incremental diff
 	return appendStyleRaw(out, cur, target, trueColor, colors256)
 }
 
-// appendStyleRaw analyzes style changes and emits ANSI codes for modified properties only.
+// appendStyleLess goes to a style with fewer modifiers: by a reset and the whole
+// style again, or by the codes that turn single modifiers off, whichever is
+// shorter. With RGB colours set, turning bold off is 5 bytes against 40.
+func appendStyleLess(out []byte, cur, target cell.Style, trueColor, colors256 bool, cache map[cell.Style][]byte) []byte {
+	start := len(out)
+	cached := getStyleBytes(target, trueColor, colors256, cache)
+	switch {
+	case len(cached) == 0:
+		return append(out, "\x1b[m"...)
+	case target.Modifier&cell.ModifierUndercurl != 0:
+		out = append(append(out, "\x1b[m"...), cached...) // see appendStyleRaw
+	default:
+		out = append(append(out, "\x1b[0;"...), cached[2:]...)
+	}
+	mid := len(out)
+	out = append(out, "\x1b["...)
+	gone := cur.Modifier &^ target.Modifier
+	for _, off := range modifiersOff {
+		if gone&off.group != 0 {
+			out = append(append(out, off.code...), ';')
+			cur.Modifier &^= off.group
+		}
+	}
+	out[len(out)-1] = 'm'
+	if cur != target {
+		// The codes that set the rest go into the same sequence.
+		open := len(out) - 1
+		out, _ = appendStyleRaw(out, cur, target, trueColor, colors256)
+		if target.Modifier&^cur.Modifier&cell.ModifierUndercurl == 0 {
+			out[open] = ';'
+			out = append(out[:open+1], out[open+3:]...)
+		}
+	}
+	if len(out)-mid < mid-start {
+		return append(out[:start], out[mid:]...)
+	}
+	return out[:mid]
+}
+
+// modifiersOff is the SGR code that turns each group of modifiers off.
+var modifiersOff = [...]struct {
+	group cell.Modifier
+	code  string
+}{
+	{cell.ModifierBold | cell.ModifierDim, "22"},
+	{cell.ModifierItalic, "23"},
+	{cell.ModifierUnderline | cell.ModifierDoubleUnderline | cell.ModifierUndercurl, "24"},
+	{cell.ModifierBlink, "25"},
+	{cell.ModifierReverse, "27"},
+	{cell.ModifierHidden, "28"},
+	{cell.ModifierStrikethrough, "29"},
+}
+
+// modifiersOn is the SGR code of each modifier but undercurl.
+var modifiersOn = [...]struct {
+	mod  cell.Modifier
+	code string
+}{
+	{cell.ModifierBold, "1;"}, {cell.ModifierDim, "2;"}, {cell.ModifierItalic, "3;"}, {cell.ModifierUnderline, "4;"},
+	{cell.ModifierBlink, "5;"}, {cell.ModifierReverse, "7;"}, {cell.ModifierHidden, "8;"}, {cell.ModifierStrikethrough, "9;"},
+	{cell.ModifierDoubleUnderline, "21;"},
+}
+
+// appendStyleRaw sets what target has and cur does not, in one SGR sequence.
+// Undercurl goes in one of its own: a terminal that does not know "4:3" may
+// drop the whole sequence, and the colours with it. Modifiers that cur has and
+// target has not are appendStyleLess's.
 func appendStyleRaw(out []byte, cur, target cell.Style, trueColor, colors256 bool) ([]byte, cell.Style) {
-	if cur == target {
-		return out, cur
-	}
-
-	// 1. Modifiers removed
-	if (cur.Modifier & ^target.Modifier) != 0 {
-		out = append(out, "\x1b[0m"...)
-		link := cur.Link // SGR reset does not close a hyperlink.
-		cur.Reset()
-		cur.Link = link
-	}
-
-	// 2. Foreground color change
+	start := len(out)
+	out = append(out, "\x1b["...)
 	if cur.Fg != target.Fg {
-		switch target.Fg.Type() {
-		case cell.ColorDefault:
-			out = append(out, "\x1b[39m"...)
-		case cell.ColorANSI:
-			out = append(out, "\x1b[38;5;"...)
-			out = appendUint8(out, target.Fg.ANSI())
-			out = append(out, 'm')
-		case cell.ColorRGB:
-			r, g, b := target.Fg.RGB()
-			out = append(out, "\x1b[38;2;"...)
-			out = appendUint8(out, r)
-			out = append(out, ';')
-			out = appendUint8(out, g)
-			out = append(out, ';')
-			out = appendUint8(out, b)
-			out = append(out, 'm')
-		}
-		cur.Fg = target.Fg
+		out = appendColor(out, target.Fg, '3')
 	}
-
-	// 3. Background color change
 	if cur.Bg != target.Bg {
-		switch target.Bg.Type() {
-		case cell.ColorDefault:
-			out = append(out, "\x1b[49m"...)
-		case cell.ColorANSI:
-			out = append(out, "\x1b[48;5;"...)
-			out = appendUint8(out, target.Bg.ANSI())
-			out = append(out, 'm')
-		case cell.ColorRGB:
-			r, g, b := target.Bg.RGB()
-			out = append(out, "\x1b[48;2;"...)
-			out = appendUint8(out, r)
-			out = append(out, ';')
-			out = appendUint8(out, g)
-			out = append(out, ';')
-			out = appendUint8(out, b)
-			out = append(out, 'm')
-		}
-		cur.Bg = target.Bg
+		out = appendColor(out, target.Bg, '4')
 	}
-
-	// 4. Added modifiers
-	added := target.Modifier & ^cur.Modifier
-	if added != 0 {
-		out = append(out, "\x1b["...)
-		first := true
-
-		if (added & cell.ModifierBold) != 0 {
-			if !first {
-				out = append(out, ';')
+	added := target.Modifier &^ cur.Modifier
+	if added&^cell.ModifierUndercurl != 0 {
+		for _, on := range modifiersOn {
+			if added&on.mod != 0 {
+				out = append(out, on.code...)
 			}
-			out = append(out, '1')
-			first = false
 		}
-		if (added & cell.ModifierDim) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, '2')
-			first = false
-		}
-		if (added & cell.ModifierItalic) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, '3')
-			first = false
-		}
-		if (added & cell.ModifierUnderline) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, '4')
-			first = false
-		}
-		if (added & cell.ModifierBlink) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, '5')
-			first = false
-		}
-		if (added & cell.ModifierReverse) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, '7')
-			first = false
-		}
-		if (added & cell.ModifierHidden) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, '8')
-			first = false
-		}
-		if (added & cell.ModifierStrikethrough) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, '9')
-			first = false
-		}
-		if (added & cell.ModifierDoubleUnderline) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, "21"...)
-			first = false
-		}
-		if (added & cell.ModifierUndercurl) != 0 {
-			if !first {
-				out = append(out, ';')
-			}
-			out = append(out, "4:3"...)
-			first = false
-		}
-
-		out = append(out, 'm')
-		cur.Modifier |= added
 	}
+	if len(out) == start+2 {
+		out = out[:start]
+	} else {
+		out[len(out)-1] = 'm'
+	}
+	if added&cell.ModifierUndercurl != 0 {
+		out = append(out, "\x1b[4:3m"...)
+	}
+	return out, target
+}
 
-	return out, cur
+// appendColor appends the parameters of a colour and a semicolon; layer is '3'
+// for the foreground, '4' for the background.
+func appendColor(out []byte, c cell.Color, layer byte) []byte {
+	switch c.Type() {
+	case cell.ColorANSI:
+		out = append(out, layer, '8', ';', '5', ';')
+		out = appendUint8(out, c.ANSI())
+	case cell.ColorRGB:
+		r, g, b := c.RGB()
+		out = append(out, layer, '8', ';', '2', ';')
+		out = appendUint8(out, r)
+		out = append(out, ';')
+		out = appendUint8(out, g)
+		out = append(out, ';')
+		out = appendUint8(out, b)
+	default:
+		out = append(out, layer, '9')
+	}
+	return append(out, ';')
 }
 
 // appendLink switches the hyperlink the following cells belong to, with
