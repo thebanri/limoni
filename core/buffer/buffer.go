@@ -51,11 +51,19 @@ func (b *Buffer) Clear() {
 	if b.clean {
 		return
 	}
+	blank := cell.Cell{Content: ' '}
 	for i := range b.Content {
-		if b.Content[i].Content != ' ' || b.Content[i].Style != (cell.Style{}) {
-			b.Content[i].Reset()
-			b.IsDirty = true
+		if b.Content[i] == blank {
+			continue
 		}
+		// Everything before i is already blank. Double that prefix with
+		// each copy instead of testing and resetting every remaining cell.
+		b.Content[i] = blank
+		for n := i + 1; n < len(b.Content); {
+			n += copy(b.Content[n:], b.Content[:n])
+		}
+		b.IsDirty = true
+		break
 	}
 	b.clean = true
 }
@@ -285,6 +293,36 @@ func (b *Buffer) SetCellDirect(x, y uint16, c cell.Cell) {
 	}
 }
 
+// A printable ASCII byte followed by a non-ASCII byte can start a
+// cluster, such as an e with a combining accent. Leave it to NextCluster.
+func singleASCII(s string, i int) bool {
+	return s[i] >= ' ' && s[i] < 0x7f && (i+1 == len(s) || s[i+1] < utf8.RuneSelf)
+}
+
+// writeASCII handles the prefix we can draw without merging styles or
+// repairing wide characters. Check the actual cells: another widget may
+// have drawn here since the last frame.
+func writeASCII(row []cell.Cell, s string, style cell.Style) (int, bool) {
+	style = (cell.Style{}).Merge(style)
+	changed := false
+	n := min(len(row), len(s))
+	for i, old := range row[:n] {
+		if !singleASCII(s, i) {
+			return i, changed
+		}
+		next := cell.Cell{Content: rune(s[i]), Style: style}
+		if old == next {
+			continue
+		}
+		if old != (cell.Cell{Content: ' '}) {
+			return i, changed
+		}
+		row[i] = next
+		changed = true
+	}
+	return n, changed
+}
+
 // SetStringWithin writes a string starting at the specified coordinate with the given style,
 // strictly clipping text within maxWidth columns and buffer boundaries.
 // It returns the number of columns actually written.
@@ -303,18 +341,25 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 		limitX = x + maxWidth
 	}
 
+	start := int(y) * int(b.Area.Width)
+	row := b.Content[start : start+int(b.Area.Width)]
 	currX := x
 	input := s
+	if x >= clip.X && x < limitX {
+		n, changed := writeASCII(row[x:limitX], s, style)
+		if changed {
+			b.IsDirty, b.clean = true, false
+		}
+		currX += uint16(n)
+		input = input[n:]
+	}
 	for len(input) > 0 && currX < limitX {
 		var (
 			content rune
 			w       int
 		)
-		if c := input[0]; c >= 0x20 && c < 0x7F && (len(input) == 1 || input[1] < utf8.RuneSelf) {
-			// Printable ASCII followed by more ASCII is a one-column cluster on
-			// its own; skipping segmentation here keeps plain text as fast as it
-			// was before clusters existed.
-			content, w = rune(c), 1
+		if singleASCII(input, 0) {
+			content, w = rune(input[0]), 1
 			input = input[1:]
 		} else {
 			// One grapheme cluster per cell, so "é" written as e plus a
@@ -338,22 +383,23 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 			continue
 		}
 
-		b.clearOrphanWideAround(currX, y, w)
+		// A one-column write over ASCII cannot leave half a wide cell.
+		if w != 1 || uint32(row[currX].Content) >= utf8.RuneSelf {
+			b.clearOrphanWideAround(currX, y, w)
+		}
 
-		idx := int(y)*int(b.Area.Width) + int(currX)
-		merged := b.Content[idx].Style.Merge(style)
-		if b.Content[idx].Content != content || b.Content[idx].Style != merged {
-			b.Content[idx].Content = content
-			b.Content[idx].Style = merged
+		merged := row[currX].Style.Merge(style)
+		if row[currX].Content != content || row[currX].Style != merged {
+			row[currX].Content = content
+			row[currX].Style = merged
 			b.IsDirty = true
 			b.clean = false
 		}
 
 		if w == 2 {
-			contIdx := idx + 1
-			if b.Content[contIdx].Content != cell.RuneContinuation || b.Content[contIdx].Style != merged {
-				b.Content[contIdx].Content = cell.RuneContinuation
-				b.Content[contIdx].Style = merged
+			if row[currX+1].Content != cell.RuneContinuation || row[currX+1].Style != merged {
+				row[currX+1].Content = cell.RuneContinuation
+				row[currX+1].Style = merged
 				b.IsDirty = true
 				b.clean = false
 			}

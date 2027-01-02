@@ -113,6 +113,31 @@ func TestBufferSetStringWithin(t *testing.T) {
 	}
 }
 
+func TestTextRedrawOverAnotherWidget(t *testing.T) {
+	b := NewBuffer(cell.NewRect(0, 0, 11, 1))
+	style := cell.Style{Fg: cell.NewColorANSI(3)}
+	b.SetString(0, 0, "abcd", style)
+	b.IsDirty = false
+	b.SetString(0, 0, "abcd", style)
+	if b.IsDirty {
+		t.Fatal("redrawing the same text made the buffer dirty")
+	}
+
+	// Overwrite the last letter and the cell after it with one wide glyph.
+	bg := cell.NewColorANSI(4)
+	b.SetString(3, 0, "界", cell.Style{Bg: bg})
+	b.IsDirty = false
+	if n := b.SetString(0, 0, "abcd", style); n != 4 || !b.IsDirty {
+		t.Fatalf("redraw wrote %d cells, dirty = %v", n, b.IsDirty)
+	}
+	if got := b.CellAt(3, 0); got.Content != 'd' || got.Style.Bg != bg || got.Style.Fg != style.Fg {
+		t.Fatalf("lost the letter or the background: %+v", got)
+	}
+	if got := b.CellAt(4, 0); got != (cell.Cell{Content: ' '}) {
+		t.Fatalf("wide character left a continuation: %+v", got)
+	}
+}
+
 func TestTextAcrossRows(t *testing.T) {
 	// The row starts 65,536 cells into the buffer. A uint16 offset writes
 	// through to row zero instead, or reads back the wrong overlay.
