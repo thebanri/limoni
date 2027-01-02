@@ -144,6 +144,10 @@ func DiffSparse(front, back *Buffer, out []byte, trueColor, colors256 bool) ([]b
 	return diffSparse(front, back, out, DiffOptions{TrueColor: trueColor, Colors256: colors256, EraseChar: true})
 }
 
+// Width and height fit in uint16, so a zero-based coordinate is always
+// smaller than this, even on the largest screen.
+const unknownCoord = ^uint16(0)
+
 func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, error) {
 	trueColor, colors256, links := opts.TrueColor, opts.Colors256, opts.Hyperlinks
 	width := front.Area.Width
@@ -152,8 +156,7 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 	var currentStyle cell.Style
 	currentStyle.Reset()
 
-	cursorX := uint16(9999)
-	cursorY := uint16(9999)
+	cursorX, cursorY := unknownCoord, unknownCoord
 	// Something other than ASCII was written since the cursor was last
 	// placed. Terminals disagree on the width of some of it (emoji, ambiguous
 	// characters), so the next move names the column rather than counting
@@ -217,8 +220,7 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 
 			if frontCell.Content == cell.RuneContinuation {
 				*backCell = *frontCell
-				cursorX = 9999
-				cursorY = 9999
+				cursorX, cursorY = unknownCoord, unknownCoord
 				continue
 			}
 
@@ -240,8 +242,6 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 				count := int(spanEnd - x + 1)
 				if needsErase {
 					out = appendCursor(out, x, y)
-					cursorX = 9999
-					cursorY = 9999
 					if currentStyle != (cell.Style{}) {
 						out = append(out, "\x1b[0m"...)
 						currentStyle.Reset()
@@ -249,10 +249,8 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 					out = append(out, "\x1b["...)
 					out = strconv.AppendInt(out, int64(count), 10)
 					out = append(out, 'X')
-				} else {
-					cursorX = 9999
-					cursorY = 9999
 				}
+				cursorX, cursorY = unknownCoord, unknownCoord
 
 				for setX := x; setX <= spanEnd; setX++ {
 					cIdx := int(y)*int(width) + int(setX)
@@ -323,7 +321,7 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 					unsure = unsure || frontCell.Content > '~'
 					cursorX, cursorY = x+run, y
 					if cursorX >= width {
-						cursorX = 9999 // waiting to wrap: only the row is known
+						cursorX = unknownCoord // waiting to wrap: only the row is known
 					}
 					for i := uint16(0); i < run; i++ {
 						back.Content[int(y)*int(width)+int(x+i)] = *frontCell
@@ -360,14 +358,13 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 
 			cursorX += uint16(w)
 			if cursorX >= width {
-				cursorX = 9999 // waiting to wrap: only the row is known
+				cursorX = unknownCoord // waiting to wrap: only the row is known
 			}
 			if cell.IsCluster(frontCell.Content) && !opts.ClusterWidths {
 				// A terminal without mode 2027 may advance by a different
 				// amount for a cluster, so its cursor position is unknown
 				// and the next write addresses its cell explicitly.
-				cursorX = 9999
-				cursorY = 9999
+				cursorX, cursorY = unknownCoord, unknownCoord
 			}
 
 			*backCell = *frontCell
@@ -410,7 +407,8 @@ const shortGap = 4
 // the cells in between again when they are few and in the style already set —
 // the space between two changed words — and moves by CUF when they are not;
 // both are shorter than CUP, which names the row and the column.
-// A cx of 9999 is an unknown cursor, and unsure one that may be off.
+// An unknown row needs an address. With only the column unknown, a move
+// to the next row can still start with a carriage return.
 func appendMove(out []byte, front *Buffer, cx, cy, x, y uint16, style cell.Style, unsure bool) []byte {
 	if !unsure && cy < y && y-cy <= maxLineFeeds {
 		return appendMoveDown(out, front, cx, cy, x, y, style)
@@ -434,7 +432,7 @@ func appendMoveDown(out []byte, front *Buffer, cx, cy, x, y uint16, style cell.S
 	start := len(out)
 	out = appendCursor(out, x, y)
 	best := len(out) - start
-	if back := int(cx) - int(x); cx != 9999 && back >= 0 && back <= 3 && 3+back+int(min(y-cy-1, 1)) < best {
+	if back := int(cx) - int(x); cx != unknownCoord && back >= 0 && back <= 3 && 3+back+int(min(y-cy-1, 1)) < best {
 		out = append(out[:start], "\x1b["...)
 		if y-cy > 1 {
 			out = appendUint16(out, y-cy)
