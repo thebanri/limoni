@@ -31,7 +31,7 @@ squeeze                       # outside a git repository: your old chats, from e
   has gone quiet and waits for you — you get a desktop notification when one
   does. `Enter` or a click on its screen types into the agent (answer its
   questions, approve a command). Every key goes to it then, letters too, but
-  those on the buttons: `F3` inbox, `F4` search, `F5` workspaces, `F6` chats, `F7`
+  those of the places under the list: `F3` inbox, `F4` search, `F5` workspaces, `F6` chats, `F7`
   board, `F8` new job, `F9` compare, and `Esc` there goes back to typing. `F12`, `Ctrl+]` or a click
   on the list gives the keys back; then `w`, `o`, `b`, `n` and `c` open the
   same screens. An agent that asked for the mouse gets it — Claude Code
@@ -45,6 +45,12 @@ squeeze                       # outside a git repository: your old chats, from e
   sends them; Ctrl+Backspace and Ctrl+Delete as the keys that delete a word in
   claude and agy. They do in squeeze's own inputs too.
   `s` shows two agents side by side; a click on either types into it.
+- **Where things are:** under the list of agents, the places (what needs you,
+  the board, old chats, workspaces, settings), each with its key. Over an
+  agent, tabs (`1`–`5`): its chat, its changes, its check, its subagents, its
+  links. In the last row, how it stands and what can be done about it, the
+  likeliest first: see the files, merge, type, link. All of it is clickable,
+  while you type too. A window of fewer than 24 rows has the places' keys at the top.
 - **Together (`Tab` on the setup screen):** how the agents of a job work.
   *Race*: each does the whole job alone. *Lead*: the first is told who the
   others are and answers with a part for each. You see the plan in the inbox:
@@ -107,8 +113,8 @@ squeeze                       # outside a git repository: your old chats, from e
   When it fails on changes of the agent's, its output goes back to the agent,
   up to 3 times a job; the settings change that, 0 turns it off. Give the
   command there, and it holds for the project from then on.
-- **Tokens:** over a claude's screen, how full its context is and how many
-  tokens it has written, from its transcript. The settings take a limit: past
+- **Tokens:** over a claude's screen, how many tokens are in its context and how many
+  it has written, from its transcript. The settings take a limit: past
   it, nothing more is handed to that agent. The others do not say.
 - **Shared notes (`-notes`):** off by default, since agents that read each
   other drift towards one answer. With it, each agent is told that others
@@ -136,14 +142,15 @@ squeeze                       # outside a git repository: your old chats, from e
   each with what was in it — `2 claude · 3 agy    claude → agy` — and beside
   the list, what each agent was on and the part each link gives. Enter, or a
   second click, opens one again: every agent on its own conversation, in its
-  worktree, linked as it was. `n` makes a new one with a name, in the folder of
-  the one shown, as many per folder as you like; `r` renames; `x` closes one
+  worktree, linked as it was. `n` makes a new one: pick
+  its folder (type a word of its name, or a path; `Tab` goes into one), then
+  give it a name or none, as many per folder as you like; `r` renames; `x` closes one
   that is open (its agents stop, it stays in the list) or forgets one that is
   not (the conversations and worktrees stay).
   Each open one has a tab that says how many of its agents work (●) and wait
   (◐). `Tab` or a click on a tab switches; the agents of the others work on.
-  For another folder, open it from the chats (`o`): Enter on a folder, or a
-  path typed into the find box.
+  The chats (`o`) open a folder too: Enter on it, or a path typed into the
+  find box.
 - **Memory:** a workspace is written to `~/.local/state/squeeze/` as it
   changes, so a closed terminal loses nothing. `Ctrl+R` ("Last time: 3
   agents, 1 link") opens the folder's latest without going through the list.

@@ -183,7 +183,7 @@ var keyList = [][2]string{
 	{"F5", "workspaces"}, {"F6", "old chats"}, {"F7", "board: agents and their links"}, {"F8", "new job"}, {"F9", "compare and merge"},
 	{"F10", "copy the command an agent gives you"}, {"F12  Ctrl+]", "stop typing into the agent"},
 	{"", "On the agents' screen, when you do not type"},
-	{"↑ ↓", "pick an agent"}, {"Enter", "type into it"}, {"s", "two agents side by side"}, {"t", "run the check"}, {"x", "close the agent"},
+	{"↑ ↓", "pick an agent"}, {"Enter", "type into it"}, {"1-5", "its tabs: chat, changes, check…"}, {"m", "merge its changes"}, {"l", "link it to another"}, {"s", "two agents side by side"}, {"t", "run the check"}, {"x", "close the agent"},
 	{"Tab", "next workspace"}, {"q", "quit"},
 	{"", "In the inbox"},
 	{"y  n", "allow or refuse what the agent asks"}, {"r", "answer it in a line"}, {"c  d", "copy the command; with cd before it"},

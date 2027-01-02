@@ -155,6 +155,9 @@ func (u *ui) drawBar(f *limoni.Frame) {
 		return
 	}
 	a := f.Area()
+	if u.menued(f) {
+		a.X, a.Width = a.X+sidebar, a.Width-sidebar
+	}
 	y := a.Y + a.Height - 1
 	ws := r.wanted()
 	at := min(max(r.nextWant(), 0), len(ws)-1)

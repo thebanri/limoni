@@ -44,7 +44,7 @@ func TestAnAskedCommandIsShownAndCopied(t *testing.T) {
 	s.u.sel, s.u.attached = 1, true
 	cmd := "npm run db:migrate -- --env staging"
 	hookFile(t, a, fmt.Sprintf(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":%q,"description":"Adds the table"}}`, cmd))
-	if shot := s.draw(nil); !strings.Contains(shot, "asks to run $ "+cmd) || !strings.Contains(shot, "Inbox 1") {
+	if shot := s.draw(nil); !strings.Contains(shot, "asks to run $ "+cmd) || !strings.Contains(shot, "Needs you  1") {
 		t.Fatalf("no command bar\n%s", shot)
 	}
 	if s.press("\x1b[21~"); copied != cmd || !s.u.attached { // F10

@@ -118,7 +118,7 @@ func TestNamedWorkspacesOfOneRepository(t *testing.T) {
 	h := s.newHall(root)
 	first := h.race("Make it fast", "one")
 
-	h.press("w", "n")
+	h.press("w", "n", "\r") // in the same folder
 	h.typed("API rewrite")
 	h.press("\r")
 	if len(h.sp.list) != 2 || h.sp.cur != 1 || h.u().label() != "API rewrite" || h.u().resumable() {

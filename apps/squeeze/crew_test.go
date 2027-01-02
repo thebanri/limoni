@@ -327,9 +327,9 @@ func TestUsage(t *testing.T) {
 	if err := os.WriteFile(path, []byte(line("a", "10")+line("a", "50")+line("b", "500")[:40]), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s := usage{path: path, window: 2000}
+	s := usage{path: path}
 	s.read()
-	if s.written != 50 || s.context != 1152 || s.full() != 57 {
+	if s.written != 50 || s.context != 1152 {
 		t.Errorf("%+v", s)
 	}
 	if err := os.WriteFile(path, []byte(line("a", "10")+line("a", "50")+line("b", "500")), 0o644); err != nil {

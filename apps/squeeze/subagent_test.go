@@ -118,7 +118,7 @@ func TestASubagentIsShown(t *testing.T) {
 	f := frameOf(t, u)
 	y := -1
 	for i, line := range f {
-		if strings.Contains(line, "Explore: List") {
+		if strings.Contains(line, "● List files") {
 			y = i
 		}
 	}

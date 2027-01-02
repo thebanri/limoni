@@ -182,7 +182,7 @@ func TestButtons(t *testing.T) {
 		t.Error("the message is not shown")
 	}
 	u.statusAt = time.Now().Add(-time.Minute)
-	if f := frameOf(t, u); !strings.Contains(f[len(f)-1], "q quit") {
+	if f := frameOf(t, u); !strings.Contains(f[len(f)-1], "Type into it") {
 		t.Errorf("the help line did not come back: %q", f[len(f)-1])
 	}
 	click("Quit")

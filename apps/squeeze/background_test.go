@@ -107,7 +107,7 @@ func TestAgentsGoOnWithoutAWindow(t *testing.T) {
 	}
 
 	one := look(t, path, dir)
-	one.sees(t, "Inbox")
+	one.sees(t, "Needs you")
 	if _, _, a, err := dial(path, hello{V: wireV, Dir: dir, Ask: true}); err != nil || !a.Has || !a.Busy {
 		t.Errorf("asked, it says %+v, %v", a, err)
 	}

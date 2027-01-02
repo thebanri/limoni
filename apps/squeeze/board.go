@@ -50,6 +50,8 @@ type entry struct {
 	blank       bool // Enter takes it empty too
 	input       *widgets.TextAreaState
 	done        func(string)
+	list        func(text string) []string // what to pick from, if not what is typed
+	at          int                        // the one picked
 }
 
 func (u *ui) openBoard() {
@@ -508,6 +510,9 @@ func (u *ui) endLink(both bool) {
 
 // entryKey types k into the line being typed.
 func (u *ui) entryKey(k limoni.KeyEvent, plain bool) {
+	if u.entry.list != nil && u.listKey(k, plain) {
+		return
+	}
 	switch {
 	case k.Type == limoni.KeyEsc:
 		u.entry = nil
@@ -518,7 +523,9 @@ func (u *ui) entryKey(k limoni.KeyEvent, plain bool) {
 			e.done(text)
 		}
 	default:
-		editKey(u.entry.input, k)
+		if editKey(u.entry.input, k) {
+			u.entry.at = 0
+		}
 	}
 }
 
