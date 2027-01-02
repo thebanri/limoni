@@ -1,6 +1,6 @@
 # Performans ve Kıyaslamalar (Benchmarks)
 
-> 📐 **Önce [`docs/benchmark-methodology.md`](../benchmark-methodology.md) dosyasını okuyun.** Hangi sürümlerin ölçüldüğünü, harness'ın neyi yakalayıp neyi yakalamadığını ve hangi iddiaların henüz kanıtlanmadığını açıklar. Karşılaştırma betiği Limoni, Ratatui 0.30.2, Ultraviolet ve [Bubble Tea v2.0.9](../benchmark-methodology.md#27-bubble-tea-v2) koşucularını çalıştırır. Aşağıdaki sonuçlar v2 koşucusu eklenmeden önce ölçüldü. Bubble Tea v1.3.10 koşucusunu ayrıca çalıştırabilirsiniz.
+> 📐 **Önce [`docs/benchmark-methodology.md`](../benchmark-methodology.md) dosyasını okuyun.** Hangi sürümlerin ölçüldüğünü, harness'ın neyi yakalayıp neyi yakalamadığını ve hangi iddiaların henüz kanıtlanmadığını açıklar. Karşılaştırma betiği Limoni, Ratatui 0.30.2, Ultraviolet ve [Bubble Tea v2.0.9](../benchmark-methodology.md#27-bubble-tea-v2) koşucularını çalıştırır. Aşağıdaki sayılar yalnızca Limoni'nindir; karşılaştırmalar metodolojide. Bubble Tea v1.3.10 koşucusunu ayrıca çalıştırabilirsiniz.
 
 Limoni, standart sanal terminal ortamında (120×40 hücre = 4.800 hücre) gerçek dirty diffing, kısmi güncellemeler, sanal kaydırma ve bellek tahsisatlarını ölçen kapsamlı bir kıyaslama paketine sahiptir.
 

@@ -29,7 +29,7 @@ Choose Limoni for a Go terminal app that should be testable or agent-operable by
 ## Comparisons and performance
 
 - [Comparison](https://github.com/thebanri/limoni/blob/main/docs/comparison.md): Bubble Tea v1/v2 and Ratatui 0.30, feature by feature
-- [Benchmarks](https://github.com/thebanri/limoni/blob/main/docs/benchmarks.md): measured against Ratatui, Ultraviolet and Bubble Tea v1.3.10, with the ratios that are not meaningful marked
+- [Benchmarks](https://github.com/thebanri/limoni/blob/main/docs/benchmarks.md): measured against Ratatui 0.30.2, Ultraviolet and Bubble Tea v2.0.9, with the ratios that are not meaningful marked
 - [Benchmark methodology](https://github.com/thebanri/limoni/blob/main/docs/benchmark-methodology.md)
 
 ## Optional

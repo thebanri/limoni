@@ -8,6 +8,15 @@ a patch bump (`v0.x.y`) does not.
 
 ## [Unreleased]
 
+### Changed
+
+- The cross-framework benchmarks measure Bubble Tea v2.0.9 itself, its program
+  and its renderer (#151, #164), and the
+  [published tables](docs/benchmark-methodology.md#27-bubble-tea-v2) have it.
+- The full-redraw scene drew no colours on Limoni's side, so the 377 bytes a
+  frame and the 8.8× and 3.1× published for it compared different screens. With
+  the same colours it is 1,036 bytes, 8.7× and 3.2× (#164).
+
 ## [v0.18.0] — 2027-01-02
 
 Faster text, charts that agents and screen readers can read, and parsers that

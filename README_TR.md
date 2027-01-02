@@ -116,7 +116,7 @@ hiçbir zaman dışarı verilmez.
 ### 2. Hissedilen yerde hızlı
 
 - **Kare başına sıfır heap tahsisatı.** Render motoru, tüm widget'ların çizimi ve yaygın girdi widget'larının tıklama işlemesi bunun kapsamında ve CI'da zorunlu tutuluyor, böylece animasyonlar GC duraklamalarıyla takılmaz. Sürükleyen ya da kodunuzu çağıran widget'lar da (Table, Slider, Dialog, TreeView, CommandPalette) durumları bağlıyken buna dahil. [Ayrıntılar](docs/architecture.md#5-allocation-free-interactive-frames).
-- **Kare başına az bayt.** Boş diziler `ECH`/`EL`, tekrarlar `REP` olarak gönderilir. Tam ekran yenileme **377 bayt** tutar, boşta bekleyen bir uygulama ise **hiç bayt göndermez**. SSH üzerinde hissettiğin şey CPU değil, gönderilen bayttır.
+- **Kare başına az bayt.** Boş diziler `ECH`/`EL`, tekrarlar `REP` olarak gönderilir. 120×40 ekranı yeni bir harf ve yeni renklerle doldurmak **1.036 bayt** tutar, boşta bekleyen bir uygulama ise **hiç bayt göndermez**. SSH üzerinde hissettiğin şey CPU değil, gönderilen bayttır.
 - **Sanal tablo ve listeler.** Yalnızca görünen satırlar işlendiği için bir milyon satır kare başına ~7 µs'de kayar.
 
 | Ryzen 5 5600, Go 1.27.5 üzerinde ölçüldü | Gecikme | Tahsisat |
@@ -126,7 +126,7 @@ hiçbir zaman dışarı verilmez.
 | Hiçbir şey değişmemiş | ~3 ns | 0 |
 | Üst üste 100 blok, çizim ve diff | ~72 µs | 0 |
 
-Mutlak değerler makineye bağlıdır. Ratatui 0.30.2, Ultraviolet ve Bubble Tea v1.3.10
+Mutlak değerler makineye bağlıdır. Ratatui 0.30.2, Ultraviolet ve Bubble Tea v2.0.9
 ile karşılaştırmalar, hangi oranların *anlamlı olmadığı* da dahil olmak üzere,
 [docs/tr/benchmarks.md](docs/tr/benchmarks.md) ve
 [metodoloji](docs/benchmark-methodology.md) belgelerinde. Önceki bir ölçüm 4.700 kat
