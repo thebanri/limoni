@@ -184,8 +184,8 @@ func findScroll(front, back *Buffer) (scrollMatch, bool) {
 // margins, the scroll and the reset, about twenty bytes.
 const scrollCost = 20
 
-// worthScrolling compares the cells the diff would write over the band with
-// and without the scroll. Counting matched rows is not enough: a selection bar
+// worthScrolling compares what the diff would write over the band with and
+// without the scroll. Counting matched rows is not enough: a selection bar
 // moving down a table matches many rows shifted by one, but in place each of
 // them differs in a few cells only, and scrolling the band would make the
 // diff rewrite everything the scroll moved under the bar. That sent 339 bytes
@@ -193,28 +193,17 @@ const scrollCost = 20
 func worthScrolling(front, back *Buffer, m scrollMatch) bool {
 	w := int(front.Area.Width)
 	top, bottom := m.region()
-	k := m.shift
-	if k < 0 {
-		k = -k
-	}
-	var blank cell.Cell
-	blank.Reset()
 	without, with := 0, scrollCost
 	for y := top; y <= bottom; y++ {
 		fr := front.Content[y*w : (y+1)*w]
-		without += cellsDiffer(fr, back.Content[y*w:(y+1)*w])
+		without += writeCost(fr, back.Content[y*w:(y+1)*w])
 		// Where row y's text comes from once the band has scrolled.
-		src := y + m.shift
-		if src < top || src > bottom {
-			for i := range fr {
-				if fr[i] != blank {
-					with++
-				}
-			}
+		if src := y + m.shift; src < top || src > bottom {
+			with += writeCost(fr, nil)
 		} else {
-			with += cellsDiffer(fr, back.Content[src*w:(src+1)*w])
+			with += writeCost(fr, back.Content[src*w:(src+1)*w])
 		}
-		if with >= without+w*(bottom-y) {
+		if with >= without+(1+moveCost)*w*(bottom-y) {
 			// Even if every row left matched, scrolling cannot win.
 			return false
 		}
@@ -222,20 +211,37 @@ func worthScrolling(front, back *Buffer, m scrollMatch) bool {
 	return with < without
 }
 
-// cellsDiffer counts the cells that differ between two rows, comparing each
-// 16-byte cell as two machine words (see cellBytes on why that is exact).
-func cellsDiffer(a, b []cell.Cell) int {
-	if rowsEqual(a, b) {
+// moveCost is about what putting the cursor on a cell costs, in bytes.
+const moveCost = 4
+
+// writeCost estimates the bytes that turn row old (nil: a blank row) into
+// row: one a changed cell, and a cursor move for each stretch of them. The
+// moves matter: a counter ticking in every row changes few cells, each of
+// them a move away from the last. Cells are compared as two machine words
+// each (see cellBytes on why that is exact).
+func writeCost(row, old []cell.Cell) int {
+	if old != nil && rowsEqual(row, old) {
 		return 0
 	}
-	wa, wb := cellWords(a), cellWords(b)
-	n := 0
-	for i := 0; i < len(wa); i += 2 {
-		if wa[i] != wb[i] || wa[i+1] != wb[i+1] {
-			n++
-		}
+	var blank [1]cell.Cell
+	blank[0].Reset()
+	a, b := cellWords(row), cellWords(blank[:])
+	step := 0
+	if old != nil {
+		b, step = cellWords(old), 2
 	}
-	return n
+	cost, last := 0, -shortGap-2
+	for i, j := 0, 0; i < len(a); i, j = i+2, j+step {
+		if a[i] == b[j] && a[i+1] == b[j+1] {
+			continue
+		}
+		if i/2-last > shortGap+1 {
+			cost += moveCost
+		}
+		cost++
+		last = i / 2
+	}
+	return cost
 }
 
 // cellWords is a row's cells as pairs of 64-bit words.

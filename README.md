@@ -114,14 +114,14 @@ default, only the same user can connect, and secret fields are never exposed.
 
 - **Zero heap allocations per frame** for the renderer, every widget's drawing, and the click handling of the common input widgets, enforced in CI, so animations don't stutter from GC pauses. That includes widgets that drag or call your code — Table, Slider, Dialog, TreeView, CommandPalette — once their state is attached. [The details](docs/architecture.md#5-allocation-free-interactive-frames).
 - **Few bytes per frame.** Blank runs become `ECH`/`EL` and repeats become `REP`: a full-screen redraw is **377 bytes**, and an idle app sends **nothing**. Bytes, not CPU, are what you feel over SSH.
-- **Virtual tables and lists.** One million rows scroll at ~2.7 ms a frame, because only visible rows are touched.
+- **Virtual tables and lists.** One million rows scroll at ~7 µs a frame, because only visible rows are touched.
 
-| Measured on a Ryzen 5 5600, Go 1.27.1 | Latency | Allocations |
+| Measured on a Ryzen 5 5600, Go 1.27.5 | Latency | Allocations |
 | :--- | ---: | ---: |
-| Full-screen diff, 120×40, every cell changed | ~50 µs | 0 |
+| Full-screen diff, 120×40, every cell changed | ~64 µs | 0 |
 | 10% of the screen changed | ~11 µs | 0 |
-| Nothing changed | ~2 ns | 0 |
-| 100 layered blocks, drawn and diffed | ~68 µs | 0 |
+| Nothing changed | ~3 ns | 0 |
+| 100 layered blocks, drawn and diffed | ~72 µs | 0 |
 
 Absolute numbers depend on the machine. The comparisons against Ratatui 0.30.2,
 Ultraviolet and Bubble Tea v1.3.10, including which ratios are *not* meaningful, are in

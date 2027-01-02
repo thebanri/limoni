@@ -2,6 +2,7 @@ package widgets
 
 import (
 	"image"
+	"strings"
 	"testing"
 
 	"github.com/thebanri/limoni/core/buffer"
@@ -47,6 +48,23 @@ func BenchmarkParagraphDraw(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		w.Draw(ctx, buf)
+	}
+}
+
+// BenchmarkParagraphDrawNewText wraps different text every frame, as a
+// streamed reply or a page turn does.
+func BenchmarkParagraphDrawNewText(b *testing.B) {
+	buf, ctx := prepareBenchmarkEnv()
+	texts := [2]string{
+		strings.Repeat("Lorem ipsum dolor sit amet, consectetur adipiscing elit. ", 40),
+		strings.Repeat("Sed do eiusmod tempor incididunt ut labore et dolore magna. ", 40),
+	}
+	w := Paragraph{Wrap: true}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		w.Text = texts[i%2]
 		w.Draw(ctx, buf)
 	}
 }

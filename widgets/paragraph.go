@@ -1,6 +1,8 @@
 package widgets
 
 import (
+	"strings"
+
 	"github.com/thebanri/limoni/core/accessibility"
 	"github.com/thebanri/limoni/core/buffer"
 	"github.com/thebanri/limoni/core/cell"
@@ -31,6 +33,8 @@ type Paragraph struct {
 	cachedLines []string
 	altWidth    uint16
 	altLines    []string
+	spare       []string
+	altSpare    []string
 }
 
 // NewParagraph creates a new Paragraph widget with wrapping enabled by default.
@@ -131,8 +135,6 @@ func (p *Paragraph) Draw(ctx cell.Context, buf *buffer.Buffer) {
 	}
 }
 
-// SizeHint reports the width and height the text would like.
-// Layout negotiation: if Wrap is on, it works out how many lines the text takes at the given width (maxArea.Width).
 // lines is the text split into lines at width, from a cache of the last two
 // widths. A Viewport measures its child at one width and draws it at another;
 // with a single slot, every frame wrapped the text twice.
@@ -142,6 +144,9 @@ func (p *Paragraph) lines(width uint16) []string {
 	}
 	if p.Text != p.lastText || p.Wrap != p.lastWrap {
 		p.lastText, p.lastWrap = p.Text, p.Wrap
+		// The old lines' slices are written over: text that changes every
+		// frame would otherwise need a new one each time.
+		p.spare, p.altSpare = p.cachedLines, p.altLines
 		p.cachedLines, p.altLines = nil, nil
 	}
 	if p.cachedLines != nil && p.lastWidth == width {
@@ -153,15 +158,19 @@ func (p *Paragraph) lines(width uint16) []string {
 		return p.cachedLines
 	}
 	p.altLines, p.altWidth = p.cachedLines, p.lastWidth
+	dst := p.spare[:0]
+	p.spare, p.altSpare = p.altSpare, nil
 	if width > 0 {
-		p.cachedLines = wrapText(p.Text, width)
+		p.cachedLines = wrapText(dst, p.Text, width)
 	} else {
-		p.cachedLines = splitLines(p.Text)
+		p.cachedLines = splitLines(dst, p.Text)
 	}
 	p.lastWidth = width
 	return p.cachedLines
 }
 
+// SizeHint reports the width and height the text would like.
+// Layout negotiation: if Wrap is on, it works out how many lines the text takes at the given width (maxArea.Width).
 func (p *Paragraph) SizeHint(maxArea cell.Rect) (width, height uint16) {
 	if len(p.Text) == 0 {
 		return 0, 0
@@ -203,58 +212,69 @@ func (p *Paragraph) Measure(maxArea cell.Rect) layout.Measure {
 	}
 }
 
-// wrapText splits a long text at word boundaries into lines no wider than width.
-func wrapText(text string, width uint16) []string {
+// wrapText appends text to dst as lines no wider than width, split at spaces.
+// A run of spaces counts as one. Lines are slices of text, so wrapping text
+// that changes every frame does not allocate; only a line that held a longer
+// run of spaces is built anew.
+func wrapText(dst []string, text string, width uint16) []string {
 	if width == 0 {
 		return nil
 	}
-
-	var wrappedLines []string
-	rawLines := splitLines(text)
-
-	for _, rawLine := range rawLines {
-		if len(rawLine) == 0 {
-			wrappedLines = append(wrappedLines, "")
+	for more := true; more; {
+		var raw string
+		raw, text, more = strings.Cut(text, "\n")
+		raw = strings.TrimSuffix(raw, "\r")
+		if raw == "" {
+			dst = append(dst, "")
 			continue
 		}
 
-		words := splitWords(rawLine)
-		var currentLine string
+		line, lineW := "", 0
+		start := -1 // where line begins in raw, or -1 if it is not a slice of it
+		end := 0    // where line ends in raw
+		add := func(from, to, w int) {
+			piece := raw[from:to]
+			switch {
+			case line == "":
+				line, lineW, start = piece, w, from
+			case lineW+1+w > int(width):
+				dst = append(dst, line)
+				line, lineW, start = piece, w, from
+			case start >= 0 && from == end+1:
+				line = raw[start:to]
+				lineW += 1 + w
+			default:
+				line += " " + piece
+				lineW += 1 + w
+				start = -1
+			}
+			end = to
+		}
 
-		for _, word := range words {
-			wordW := cell.StringWidth(word)
-			// If a word alone is wider than the line, split it character by character
-			if wordW > int(width) {
-				chunks := breakWord(word, int(width))
-				for _, chunk := range chunks {
-					chunkW := cell.StringWidth(chunk)
-					if len(currentLine) == 0 {
-						currentLine = chunk
-					} else if cell.StringWidth(currentLine)+1+chunkW <= int(width) {
-						currentLine += " " + chunk
-					} else {
-						wrappedLines = append(wrappedLines, currentLine)
-						currentLine = chunk
-					}
-				}
+		for from := 0; from < len(raw); {
+			if raw[from] == ' ' {
+				from++
 				continue
 			}
-
-			if len(currentLine) == 0 {
-				currentLine = word
-			} else if cell.StringWidth(currentLine)+1+wordW <= int(width) {
-				currentLine += " " + word
-			} else {
-				wrappedLines = append(wrappedLines, currentLine)
-				currentLine = word
+			to := from + strings.IndexByte(raw[from:], ' ')
+			if to < from {
+				to = len(raw)
 			}
+			if w := cell.StringWidth(raw[from:to]); w <= int(width) {
+				add(from, to, w)
+			} else {
+				for _, chunk := range breakWord(raw[from:to], int(width)) {
+					add(from, from+len(chunk), cell.StringWidth(chunk))
+					from += len(chunk)
+				}
+			}
+			from = to
 		}
-		if len(currentLine) > 0 {
-			wrappedLines = append(wrappedLines, currentLine)
+		if line != "" {
+			dst = append(dst, line)
 		}
 	}
-
-	return wrappedLines
+	return dst
 }
 
 // breakWord splits a word wider than the line into pieces no wider than
@@ -284,50 +304,14 @@ func breakWord(word string, width int) []string {
 	return chunks
 }
 
-// splitLines splits the text into raw lines at newlines (\n) (Windows \r\n is cleaned up too).
-func splitLines(text string) []string {
-	var lines []string
-	start := 0
-	for i := 0; i < len(text); i++ {
-		if text[i] == '\n' {
-			line := text[start:i]
-			if len(line) > 0 && line[len(line)-1] == '\r' {
-				line = line[:len(line)-1]
-			}
-			lines = append(lines, line)
-			start = i + 1
-		}
+// splitLines appends text's lines to dst, without their line endings.
+func splitLines(dst []string, text string) []string {
+	for more := true; more; {
+		var line string
+		line, text, more = strings.Cut(text, "\n")
+		dst = append(dst, strings.TrimSuffix(line, "\r"))
 	}
-	if start <= len(text) {
-		line := text[start:]
-		if len(line) > 0 && line[len(line)-1] == '\r' {
-			line = line[:len(line)-1]
-		}
-		lines = append(lines, line)
-	}
-	return lines
-}
-
-// splitWords splits a line into words at whitespace.
-func splitWords(s string) []string {
-	var words []string
-	start := -1
-	for i, r := range s {
-		if r == ' ' {
-			if start != -1 {
-				words = append(words, s[start:i])
-				start = -1
-			}
-		} else {
-			if start == -1 {
-				start = i
-			}
-		}
-	}
-	if start != -1 {
-		words = append(words, s[start:])
-	}
-	return words
+	return dst
 }
 
 // AccessibilityNode returns the semantic node description for Paragraph.

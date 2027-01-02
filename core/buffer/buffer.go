@@ -25,6 +25,9 @@ type Buffer struct {
 	// clip limits writes to a rectangle while clipOn is set (SetClip, Frame.BeginArea).
 	clip   cell.Rect
 	clipOn bool
+
+	blank []cell.Cell // a cleared row (setBlank)
+	memo  textMemo    // what SetStringWithin drew
 }
 
 // NewBuffer creates a new Buffer with the specified dimensions.
@@ -37,6 +40,7 @@ func NewBuffer(area cell.Rect) *Buffer {
 		IsDirty:    true,
 		StyleCache: make(map[cell.Style][]byte),
 	}
+	b.setBlank()
 	b.Clear()
 	return b
 }
@@ -345,7 +349,24 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 	row := b.Content[start : start+int(b.Area.Width)]
 	currX := x
 	input := s
+	// On blank cells — after Clear, all there is under most text — there is
+	// nothing to merge with and no wide character to cut in half, and a
+	// string drawn here before is copied. No string is wider than its bytes.
+	blankTo := x
+	var kept *memoSlot
 	if x >= clip.X && x < limitX {
+		if len(s) >= memoMin && row[x] == (cell.Cell{Content: ' '}) {
+			blankTo = b.blankTo(x, y, uint16(min(int(limitX), int(x)+len(s))))
+		}
+		if blankTo > x {
+			if sl, same := b.slot(x, y, s, style, limitX); same && sl.filled {
+				copy(row[x:x+sl.cols], b.memo.cells[start+int(x):])
+				b.IsDirty, b.clean = true, false
+				return sl.cols
+			} else if same {
+				kept = sl
+			}
+		}
 		n, changed := writeASCII(row[x:limitX], s, style)
 		if changed {
 			b.IsDirty, b.clean = true, false
@@ -353,6 +374,7 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 		currX += uint16(n)
 		input = input[n:]
 	}
+	onBlank := cell.Style{}.Merge(style)
 	for len(input) > 0 && currX < limitX {
 		var (
 			content rune
@@ -380,6 +402,16 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 			continue
 		}
 
+		if currX+uint16(w) <= blankTo {
+			row[currX] = cell.Cell{Content: content, Style: onBlank}
+			if w == 2 {
+				row[currX+1] = cell.Cell{Content: cell.RuneContinuation, Style: onBlank}
+			}
+			b.IsDirty, b.clean = true, false
+			currX += uint16(w)
+			continue
+		}
+
 		// A one-column write over ASCII cannot leave half a wide cell.
 		if w != 1 || uint32(row[currX].Content) >= utf8.RuneSelf {
 			b.clearOrphanWideAround(currX, y, w)
@@ -403,6 +435,9 @@ func (b *Buffer) SetStringWithin(x, y uint16, s string, style cell.Style, maxWid
 		}
 
 		currX += uint16(w)
+	}
+	if kept != nil && currX <= blankTo {
+		b.fill(kept, y, currX-x)
 	}
 	return currX - x
 }

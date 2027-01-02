@@ -1,8 +1,8 @@
 # Every number we almost published
 
 *Limoni is a terminal UI engine for Go whose headline claim is a number: zero heap allocations per
-frame. This is a list of the times we measured something, got an answer we liked, and were wrong. Each one
-was caught before it went into the README, and each left behind a test or a rule.*
+frame. This is a list of the times we measured something, got an answer we liked, and were wrong. Most
+were caught before they were published, and each left behind a test or a rule.*
 
 ---
 
@@ -21,6 +21,13 @@ The runner was rewritten against `TerminalScreen`, and its numbers were held bac
 that came out of it is now written into the benchmark methodology: *a number that looks too good is a bug in
 the harness until proven otherwise.* The same rule later held back a "1,807% regression" in Ratatui's resize
 path, which also turned out to come from the harness: the runner had been talking to a real terminal.
+
+**Correction, 2027-01-01.** That rewrite was wrong too, and this time the numbers were published. Bubble
+Tea v2 drives `TerminalRenderer`, not `TerminalScreen`, and in the two scenes behind our largest ratio,
+36.7×, our side drew one line of text where the other filled the screen. The timings looked plausible; the
+bytes each runner wrote did not. The ratios are
+[withdrawn](../benchmark-methodology.md#withdrawn-3337), and CI now plays every runner's output into a
+terminal emulator and compares the screens before it believes any timing.
 
 ## 2. Zero allocations, in the benchmarks
 

@@ -1297,7 +1297,7 @@ func drawTextClipped(buf *buffer.Buffer, startX, y uint16, s string, style cell.
 		}
 		// Only cells inside the horizontal clipping range are written.
 		if currX >= clipLeft {
-			idx := y*buf.Area.Width + currX
+			idx := int(y)*int(buf.Area.Width) + int(currX)
 			buf.Invalidate()
 			buf.Content[idx].Content = cell.ClusterContent(cluster, w)
 			buf.Content[idx].Style = style

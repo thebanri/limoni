@@ -173,6 +173,18 @@ func (m model) View() string {
 			b.WriteByte('\n')
 		}
 		return b.String()
+	// This runner measures view building only, and its text is its own: none
+	// of its numbers are quoted against the others (benchmark-methodology.md).
+	case "log-append":
+		rows := make([]string, 40)
+		for y := range rows {
+			k := m.idx + y
+			rows[y] = fmt.Sprintf("12:%02d:%02d INFO  request %06d served in %3d ms", k/60%60, k%60, k, k*37%250)
+		}
+		return strings.Join(rows, "\n")
+	case "typing":
+		const typed = "the quick brown fox jumps over the lazy dog and types one letter a frame"
+		return strings.Repeat("\n", 22) + "> " + typed[:m.idx%len(typed)+1]
 	default:
 		return m.text
 	}

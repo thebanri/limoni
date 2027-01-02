@@ -1,38 +1,27 @@
-# Runner Workload Execution Documentation
+# What each benchmark runner does
 
-This document describes the exact operations executed by Limoni, Bubble Tea, and Ratatui for key benchmark workloads, guaranteeing fairness and equivalents in comparison.
+One line per workload in `benchmarks/workloads.json`. The text comes from
+`benchmarks/scene.json`, is formatted before the clock starts, and is the same
+in the Limoni, Ultraviolet and Ratatui runners; `benchmarks/runners/screens`
+checks that the screens are too. How to read the results is in
+[benchmark-methodology.md](benchmark-methodology.md).
 
----
+| Workload | What is drawn each frame |
+| :--- | :--- |
+| `empty-frame` | Nothing. |
+| `full-redraw-120x40` | 4,800 cells of one letter; the letter and the colours change. |
+| `single-cell-update` | One line whose first letter alternates. |
+| `text-heavy-120x40` | The next of 16 pages of 40 lines. Limoni and Ratatui wrap it in a `Paragraph`; Ultraviolet has no widgets and writes the lines. |
+| `unicode-emoji` | The same with 24 lines of CJK, emoji and symbols. |
+| `table-10000` | Limoni and Ratatui: a 10,000-row table whose selection moves seven rows. Ultraviolet: plain rows scrolling. Not comparable. |
+| `virtual-1000000` | 40 rows of a long list, five rows further on. Limoni: `VirtualDataView`. Ratatui: a `Table` of the visible rows. |
+| `mouse-hit-test` | Limoni: a click resolved among 100 regions. The others repaint one line. Not comparable. |
+| `hundred-layers` | 100 overlapping 10×3 boxes with borders and titles, all moved by one cell. |
+| `resize` | A screen of text at 80×24 and 100×34 in turn. |
+| `async-update-burst` | Limoni: a message sent to a running program. The others repaint one line. Not comparable. |
+| `native-image-capability` | Limoni: a picture placed through a graphics protocol. Not comparable. |
+| `log-append` | 40 log lines, moved up by one, with a new one at the bottom. |
+| `typing` | A screen of text over a prompt that gains a letter. |
 
-## 1. `empty-frame` (W: 80, H: 24, Iterations: 1000)
-- **Limoni**: Bypasses any widgets. Executes `front.Clear()` on every frame, calls `buffer.Diff(front, back, ...)` to calculate changes. Bypasses loop execution and returns immediately due to `front.IsDirty == false` fast-path check.
-- **Bubble Tea**: Model `Update` does no-op. `View()` method returns an empty string `""` immediately without terminal cell formatting or double buffering.
-- **Ratatui**: Calls `terminal.draw(|_f| {})`. Bypasses drawing widgets but executes the underlying `TestBackend` buffer comparison logic on 1920 cells.
-
----
-
-## 2. `full-redraw-120x40` (W: 120, H: 40, Iterations: 1000)
-- **Limoni**: Loops through 4,800 coordinates, calling `front.SetCell(x, y, ...)` to write characters with alternating foreground/background colors. Calls `buffer.Diff` which outputs style escape codes for every cell.
-- **Bubble Tea**: Instantiates a 4,840-byte slice in memory containing `'A'` and newline characters, converting it to a string. Returns the raw string without formatting colors or executing terminal diff blocks.
-- **Ratatui**: Repeats character `'A'` to fill the buffer. Paragraph widget renders the text on 4,800 cells with default terminal styles.
-
----
-
-## 3. `single-cell-update` (W: 80, H: 24, Iterations: 1000)
-- **Limoni**: Renders a static string on the first frame. On subsequent frames, updates a single cell at `(0, 0)` alternating between `'X'` and `'Y'`. Calls `buffer.Diff` which scans modified row bounds `[0, 0]`, emitting a single cursor move and character write.
-- **Bubble Tea**: Alternates model toggle boolean. `View()` returns `"X"` or `"Y"` string representation.
-- **Ratatui**: Alternates model toggle. Paragraph widget renders `"X"` or `"Y"` on Rect `(0, 0, 1, 1)`.
-
----
-
-## 4. `resize` (W: 80, H: 24, Iterations: 1000)
-- **Limoni**: Alternates buffer size between `(80, 24)` and `(100, 34)`. Calls `front.Resize` and `buffer.Diff` which detects size changes, clears the screen with `\x1b[2J`, and updates the backend size.
-- **Bubble Tea**: Passes `tea.WindowSizeMsg` to `Update()`, updating layout dimensions variables in the model.
-- **Ratatui**: Alternates size between `(80, 24)` and `(100, 34)`. Calls `terminal.resize()` and `terminal.draw()`.
-
----
-
-## 5. `virtual-1000000` (W: 120, H: 40, Iterations: 1000)
-- **Limoni**: Viewport is populated with 40 rows. `VirtualDataView` widget calculates visible range, reads from the optimized viewport cache `VirtualDataState` (preventing RowAt provider hits on static frames), and uses cached formatting text `rowTextCache` to write to the buffer.
-- **Bubble Tea**: Loops 40 times to print 40 rows as a single string. Bypasses cell layouts, alignment constraints, or double-buffered calculations.
-- **Ratatui**: Pre-builds 40 table rows in setup. In timed loop, table widget processes layout constraints and draws the table on the screen.
+The Bubble Tea v1.3.10 runner builds `View()` strings of its own for the same
+names. It never reaches a renderer, so none of its numbers are compared.

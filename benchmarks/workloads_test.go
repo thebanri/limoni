@@ -71,7 +71,7 @@ func BenchmarkOneMillionRowVirtualScroll(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		first := (i * 13) % (1000000 - viewportHeight)
-		_ = state.Refresh(context.Background(), provider, first, first+viewportHeight, 1)
+		_ = state.Refresh(context.Background(), provider, first, viewportHeight, 1)
 		view := widgets.VirtualDataView{
 			State:  state,
 			Source: provider,

@@ -21,9 +21,9 @@
 // It measures what it links, and it does not link Bubble Tea. Nothing here
 // imports charm.land/bubbletea/v2 — the earlier requirement in go.mod was
 // unreferenced and `go mod tidy` removed it. What is exercised is
-// uv.TerminalScreen from github.com/charmbracelet/ultraviolet, which is the
-// layer Bubble Tea v2 and Lip Gloss v2 are both built on and the layer a
-// Bubble Tea v2 program actually drives.
+// uv.TerminalRenderer from github.com/charmbracelet/ultraviolet, set up and
+// fed as Bubble Tea v2's own renderer does it: scroll optimization on, and
+// only the rows whose text changed drawn again.
 //
 // That makes it a fair proxy for v2's rendering cost, and an unfair label for
 // v2 itself: a Bubble Tea program also pays for its own runtime, message
@@ -32,11 +32,13 @@
 // underclaim in the other. The report's `target` field carries the exact
 // Ultraviolet version, read from the binary's build info.
 //
-// Driving TerminalScreen rather than TerminalRenderer matters. The renderer
-// early-returns when no line is marked touched, and it is TerminalScreen that
-// resets those marks — so a harness that bypasses the screen re-scans every
-// line every frame. An earlier version of this runner did exactly that and
-// overstated the cost by roughly four orders of magnitude on sparse workloads.
+// # What earlier versions got wrong
+//
+// The first drove TerminalRenderer without clearing its touched marks and
+// re-scanned every line every frame. The next drove TerminalScreen, believing
+// Bubble Tea does; it does not, and the screen copies every cell on every
+// frame and cannot scroll, which put a floor of ~90 µs under every workload.
+// Its text scenes also filled the screen where Limoni's drew one line.
 package main
 
 import (
@@ -50,6 +52,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"sort"
@@ -108,6 +111,9 @@ var nonComparable = map[string]bool{
 	"mouse-hit-test":          true,
 	"async-update-burst":      true,
 	"native-image-capability": true,
+	// Limoni's Table draws a grid and moves a selection bar; this scrolls
+	// plain rows. Different screens, so no ratio.
+	"table-10000": true,
 }
 
 type envMetadata struct {
@@ -154,159 +160,239 @@ const warmupIterations = 10
 // trueColor and colors256 both enabled.
 func truecolor(r, g, b uint8) color.Color { return color.RGBA{R: r, G: g, B: b, A: 0xff} }
 
-// scene renders one frame into buf. Returning is enough; the harness renders
-// and diffs afterwards.
-type scene func(scr *uv.TerminalScreen, step int)
+// screen drives Ultraviolet the way Bubble Tea v2's renderer does
+// (cursed_renderer.go in v2.4.2): a RenderBuffer diffed by TerminalRenderer,
+// full screen, scroll optimization on, and a row whose text has not changed
+// since the last frame is neither drawn nor marked as touched.
+type screen struct {
+	out  bytes.Buffer
+	rend *uv.TerminalRenderer
+	buf  uv.ScreenBuffer
+	rows []string
+}
 
-// writeString writes s starting at (x, y) with the given style.
-func writeString(scr *uv.TerminalScreen, x, y int, s string, style uv.Style) {
-	col := x
-	for _, r := range s {
-		cell := uv.NewCell(ansi.GraphemeWidth, string(r))
-		cell.Style = style
-		scr.SetCell(col, y, cell)
-		col += cell.Width
+func newScreen(w, h int) *screen {
+	s := &screen{rows: make([]string, h)}
+	s.rend = uv.NewTerminalRenderer(&s.out, uv.Environ{"TERM=xterm-256color", "COLORTERM=truecolor"})
+	// Limoni's runner diffs in truecolor: pin the same profile rather than
+	// letting environment sniffing decide, or byte counts do not compare.
+	s.rend.SetColorProfile(colorprofile.TrueColor)
+	s.rend.SetRelativeCursor(false)
+	s.rend.SetFullscreen(true)
+	s.rend.SetTabStops(-1)
+	s.rend.SetScrollOptim(true)
+	s.buf = uv.NewScreenBuffer(w, h)
+	s.buf.Method = ansi.GraphemeWidth
+	s.rend.Resize(w, h)
+	s.rend.Erase()
+	return s
+}
+
+func (s *screen) resize(w, h int) {
+	s.rend.Resize(w, h)
+	s.rend.Erase()
+	s.buf.Touched = nil
+	s.buf.Resize(w, h)
+	s.rows = make([]string, h)
+}
+
+// setRow draws text as the whole of row y, unless it is there already.
+func (s *screen) setRow(y int, text string, style uv.Style) {
+	if s.rows[y] == text {
+		return
+	}
+	s.rows[y] = text
+	w := s.buf.Width()
+	s.buf.Buffer.FillArea(nil, uv.Rect(0, y, w, 1))
+	s.write(0, y, text, style)
+	s.buf.TouchLine(0, y, w)
+}
+
+// write draws text over what is there, one grapheme cluster a cell.
+func (s *screen) write(x, y int, text string, style uv.Style) {
+	for text != "" {
+		cluster, width := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+		text = text[len(cluster):]
+		s.buf.Buffer.SetCell(x, y, &uv.Cell{Content: cluster, Style: style, Width: width})
+		x += width
 	}
 }
 
-func fill(scr *uv.TerminalScreen, w, h int, content string, style uv.Style) {
-	cell := uv.NewCell(ansi.GraphemeWidth, content)
-	cell.Style = style
+// clear blanks the whole screen, for the scenes that do not draw in rows.
+func (s *screen) clear() {
+	s.buf.Clear()
+	for y := 0; y < s.buf.Height(); y++ {
+		s.buf.TouchLine(0, y, s.buf.Width())
+	}
+}
+
+// frame diffs what was drawn and returns the bytes for the terminal.
+func (s *screen) frame() []byte {
+	s.out.Reset()
+	s.rend.Render(s.buf.RenderBuffer)
+	_ = s.rend.Flush()
+	// The renderer reads these marks and leaves them: kept, every row ever
+	// touched would be scanned again each frame.
+	clear(s.buf.Touched)
+	return s.out.Bytes()
+}
+
+func fill(s *screen, w, h int, content string, style func(y int) uv.Style) {
 	for y := 0; y < h; y++ {
+		cell := uv.Cell{Content: content, Style: style(y), Width: 1}
 		for x := 0; x < w; x++ {
-			c := *cell
-			scr.SetCell(x, y, &c)
+			s.buf.Buffer.SetCell(x, y, &cell)
+		}
+		s.buf.TouchLine(0, y, w)
+	}
+}
+
+// sceneText is benchmarks.Scene, which this module cannot import; the screens
+// that come out are compared by benchmarks/runners/screens.
+type sceneText struct {
+	Text    []string `json:"text"`
+	Unicode []string `json:"unicode"`
+}
+
+const scenePages = 16
+
+func scenePage(lines []string, p, height int) []string {
+	page := make([]string, height)
+	for y := range page {
+		page[y] = lines[(y*(2+p%8)+p)%len(lines)]
+	}
+	return page
+}
+
+func virtualRow(i int) string {
+	return fmt.Sprintf("%-10s %-30s %s", fmt.Sprintf("#%06d", i), fmt.Sprintf("record %d", i), "viewport cache")
+}
+
+func logRows(step, height int) []string {
+	rows := make([]string, height)
+	for y := range rows {
+		k := step + y
+		rows[y] = fmt.Sprintf("12:%02d:%02d INFO  request %06d served in %3d ms", k/60%60, k%60, k, k*37%250)
+	}
+	return rows
+}
+
+const typed = "the quick brown fox jumps over the lazy dog and types one letter a frame"
+
+func typingRows(lines []string, step, height int) []string {
+	rows := make([]string, height)
+	copy(rows, lines[:height-3])
+	rows[height-2] = "> " + typed[:step%len(typed)+1]
+	return rows
+}
+
+// sceneFor returns what draws frame step. Text is formatted here, before the
+// clock starts, as in the other runners.
+func sceneFor(spec spec, text sceneText) func(s *screen, step int) {
+	w, h := int(spec.Width), int(spec.Height)
+	var frames [][]string
+	switch spec.Name {
+	case "text-heavy-120x40", "unicode-emoji":
+		lines := text.Text
+		if spec.Name == "unicode-emoji" {
+			lines = text.Unicode
+		}
+		for p := 0; p < scenePages; p++ {
+			frames = append(frames, scenePage(lines, p, h))
+		}
+	case "virtual-1000000":
+		for i := 0; i < spec.Iterations; i++ {
+			rows := make([]string, h)
+			for y := range rows {
+				rows[y] = virtualRow(i*5 + y)
+			}
+			frames = append(frames, rows)
+		}
+	case "log-append":
+		for i := 0; i < spec.Iterations; i++ {
+			frames = append(frames, logRows(i, h))
+		}
+	case "typing":
+		for i := 0; i < spec.Iterations; i++ {
+			frames = append(frames, typingRows(text.Unicode, i, h))
 		}
 	}
-}
-
-func sceneFor(s spec) scene {
-	w, h := int(s.Width), int(s.Height)
-	if w == 0 {
-		w = 120
-	}
-	if h == 0 {
-		h = 40
+	if frames != nil {
+		return func(s *screen, step int) {
+			for y, row := range frames[step%len(frames)] {
+				s.setRow(y, row, uv.Style{})
+			}
+		}
 	}
 
-	switch s.Name {
+	switch spec.Name {
 	case "empty-frame":
-		return func(scr *uv.TerminalScreen, step int) {}
+		return func(*screen, int) {}
 
 	case "full-redraw-120x40":
-		return func(scr *uv.TerminalScreen, step int) {
-			ch := string(rune('A' + (step % 26)))
-			style := uv.Style{
-				Fg: truecolor(uint8((step*3)%256), 200, 120),
-				Bg: truecolor(20, 20, uint8(step%256)),
-			}
-			fill(scr, w, h, ch, style)
+		return func(s *screen, step int) {
+			fg := truecolor(uint8((step*3)%256), 200, 120)
+			fill(s, w, h, string(rune('A'+(step%26))), func(y int) uv.Style {
+				return uv.Style{Fg: fg, Bg: truecolor(20, 20, uint8(y))}
+			})
 		}
 
 	case "single-cell-update":
-		return func(scr *uv.TerminalScreen, step int) {
-			writeString(scr, 0, 0, "Initial frame state", uv.Style{})
+		return func(s *screen, step int) {
 			glyph := "Y"
-			if step%2 == 0 {
+			if step%2 == 1 {
 				glyph = "X"
 			}
-			writeString(scr, 0, 0, glyph, uv.Style{})
-		}
-
-	case "text-heavy-120x40":
-		line := "Limoni benchmark ✓ 日本語. Heavy text rendering test for performance analysis."
-		return func(scr *uv.TerminalScreen, step int) {
-			style := uv.Style{Fg: truecolor(200, 200, 255)}
-			for y := 0; y < h; y++ {
-				writeString(scr, 0, y, line, style)
-			}
-		}
-
-	case "unicode-emoji":
-		line := "Unicode emoji test: 🚀 🍎 🦊 💻 🌟 日本語. Multibyte CJK and complex symbols."
-		return func(scr *uv.TerminalScreen, step int) {
-			style := uv.Style{Fg: truecolor(255, 200, 120)}
-			for y := 0; y < h; y++ {
-				writeString(scr, 0, y, line, style)
-			}
+			s.setRow(0, glyph+"nitial frame state", uv.Style{})
 		}
 
 	case "table-10000":
-		return func(scr *uv.TerminalScreen, step int) {
-			offset := step % 9900
-			header := uv.Style{Fg: truecolor(255, 255, 255), Attrs: 1}
-			body := uv.Style{Fg: truecolor(190, 200, 210)}
-			writeString(scr, 0, 0, "ID        Name            Status", header)
-			for i := 1; i < h; i++ {
-				writeString(scr, 0, i,
-					fmt.Sprintf("%-9d %-15s %s", offset+i, "process", "running"), body)
-			}
+		rows := make([]string, 10000)
+		for i := range rows {
+			rows[i] = fmt.Sprintf("%-9d %-15s %s", i, "process", "running")
 		}
-
-	case "virtual-1000000":
-		return func(scr *uv.TerminalScreen, step int) {
-			offset := step % 990000
-			body := uv.Style{Fg: truecolor(190, 200, 210)}
-			for i := 0; i < h; i++ {
-				writeString(scr, 0, i,
-					fmt.Sprintf("#%06d | ornek kayit %d | viewport cache", offset+i, offset+i), body)
+		return func(s *screen, step int) {
+			s.setRow(0, "ID        Name            Status", uv.Style{Attrs: 1})
+			for y := 1; y < h; y++ {
+				s.setRow(y, rows[step%9900+y], uv.Style{})
 			}
-		}
-
-	case "mouse-hit-test":
-		return func(scr *uv.TerminalScreen, step int) {
-			style := uv.Style{Fg: truecolor(120, 220, 100)}
-			writeString(scr, 0, 0, "Mouse Target Area", style)
 		}
 
 	case "hundred-layers":
-		return func(scr *uv.TerminalScreen, step int) {
-			// Ultraviolet has no layer stack; the closest equivalent is drawing
-			// 100 overlapping boxes in order, which is what a Bubble Tea app
-			// would do by hand.
-			// Positions advance with the step, mirroring the Limoni runner, so
-			// the diff has real work to do on every frame rather than
-			// short-circuiting on identical content.
-			for layer := 0; layer < 100; layer++ {
-				style := uv.Style{Fg: truecolor(uint8(layer*2%256), 180, 200)}
-				x := (layer + step) % max(1, w-12)
-				y := (layer + step) % max(1, h-2)
-				writeString(scr, x, y, fmt.Sprintf("Layer %d", layer), style)
+		// Ultraviolet has no layers: 100 titled boxes drawn in order, moving
+		// with the step, as in the Limoni and Ratatui runners.
+		var tops [100]string
+		for i := range tops {
+			title := fmt.Sprintf(" L%d ", i)
+			tops[i] = "┌─" + title + strings.Repeat("─", 7-len(title)) + "┐"
+		}
+		return func(s *screen, step int) {
+			s.clear()
+			for i := range tops {
+				x, y := (i+step+1)%70, (i+step+1)%20
+				s.write(x, y, tops[i], uv.Style{})
+				s.write(x, y+1, "│        │", uv.Style{})
+				s.write(x, y+2, "└────────┘", uv.Style{})
 			}
 		}
 
 	case "resize":
-		return func(scr *uv.TerminalScreen, step int) {
-			writeString(scr, 0, 0,
-				fmt.Sprintf("Size: %dx%d", 100+step%40, 30+step%10), uv.Style{})
-		}
-
-	case "async-update-burst":
-		return func(scr *uv.TerminalScreen, step int) {
-			writeString(scr, 0, 0, fmt.Sprintf("Value: %d", step), uv.Style{})
-		}
-
-	case "native-image-capability":
-		return func(scr *uv.TerminalScreen, step int) {
-			style := uv.Style{
-				Fg: truecolor(100, 150, 200),
-				Bg: truecolor(50, 100, 150),
+		rows := scenePage(text.Unicode, 0, h+10)
+		return func(s *screen, step int) {
+			if step%2 == 1 {
+				s.resize(w+20, h+10)
+			} else {
+				s.resize(w, h)
 			}
-			fill(scr, w, h, "▄", style)
+			for y := range s.rows {
+				s.setRow(y, rows[y], uv.Style{})
+			}
 		}
 
-	default:
-		return func(scr *uv.TerminalScreen, step int) {
-			writeString(scr, 0, 0, "Limoni benchmark ✓ 日本語", uv.Style{})
-		}
+	default: // the workloads Ultraviolet has no equivalent for: a one-line repaint
+		rows := [2]string{"Value: 0", "Value: 1"}
+		return func(s *screen, step int) { s.setRow(0, rows[step%2], uv.Style{}) }
 	}
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 func locateManifest() (string, []byte, error) {
@@ -328,8 +414,14 @@ func main() {
 	output := flag.String("output", "ultraviolet.json", "dashboard report path")
 	flag.Parse()
 
-	_, data, err := locateManifest()
+	manifest, data, err := locateManifest()
 	if err != nil {
+		panic(err)
+	}
+	var text sceneText
+	if raw, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "scene.json")); err != nil {
+		panic(err)
+	} else if err := json.Unmarshal(raw, &text); err != nil {
 		panic(err)
 	}
 	var specs []spec
@@ -352,10 +444,10 @@ func main() {
 			Output:        "memory",
 			ManifestHash:  hex.EncodeToString(hash[:]),
 			GitCommit:     gitCommit,
-			RunnerVersion: "v3.0.0",
+			RunnerVersion: "v4.0.0",
 			WarmupCount:   warmupIterations,
 			BuildMode:     "release",
-			Measures:      "cells -> ultraviolet TerminalScreen diff -> ANSI bytes",
+			Measures:      "cells -> ultraviolet TerminalRenderer diff -> ANSI bytes",
 			Target:        ultravioletVersion(),
 		},
 		Valid: true,
@@ -370,31 +462,23 @@ func main() {
 			h = 40
 		}
 
-		var sink bytes.Buffer
-		// TerminalScreen is the layer Bubble Tea v2 actually drives. Using it
-		// rather than TerminalRenderer means the harness never touches
-		// Ultraviolet's internal dirty tracking, so what is measured is the
-		// library's real behaviour and not the harness's idea of it.
-		screen := uv.NewTerminalScreen(&sink, uv.Environ{
-			"TERM=xterm-256color",
-			"COLORTERM=truecolor",
-		})
-		screen.Resize(w, h)
-		// Limoni's runner diffs with trueColor and colors256 both enabled, so
-		// pin the same profile here rather than letting environment sniffing
-		// decide. Without this the emitted byte counts are not comparable.
-		screen.SetColorProfile(colorprofile.TrueColor)
-
-		draw := sceneFor(item)
-
+		scr := newScreen(w, h)
+		draw := sceneFor(item, text)
 		render := func(step int) int {
-			sink.Reset()
-			draw(screen, step)
-			// Render composes the frame and diffs it; Flush is what actually
-			// writes the resulting bytes to the writer.
-			screen.Render()
-			_ = screen.Flush()
-			return sink.Len()
+			draw(scr, step)
+			return len(scr.frame())
+		}
+
+		if dir := os.Getenv("BENCH_DUMP"); dir != "" { // see benchmarks/runners/screens
+			var out []byte
+			for i := 0; i < 30; i++ {
+				draw(scr, i)
+				out = append(out, scr.frame()...)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "ultraviolet-"+item.Name+".ansi"), out, 0o644); err != nil {
+				panic(err)
+			}
+			continue
 		}
 
 		for i := 0; i < warmupIterations; i++ {
@@ -453,6 +537,10 @@ func main() {
 		})
 	}
 
+	if os.Getenv("BENCH_DUMP") != "" {
+		return
+	}
+
 	f, err := os.Create(*output)
 	if err != nil {
 		panic(err)
@@ -462,11 +550,4 @@ func main() {
 		panic(err)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%d workloads)\n", *output, len(result.Workloads))
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

@@ -7,7 +7,7 @@ the latest minor line; older minor lines are not patched.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| latest `v0.x` minor (currently `v0.3.x`) | :white_check_mark: |
+| latest `v0.x` minor ([releases](https://github.com/thebanri/limoni/releases)) | :white_check_mark: |
 | older `v0.x` minors | :x: |
 
 Once `v1.0.0` is tagged, the latest `v1.x` minor will be supported the same way.

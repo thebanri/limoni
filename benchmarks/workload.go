@@ -87,6 +87,9 @@ func CurrentEnvironment(manifestData []byte) Environment {
 	}
 }
 
+// workloadCount is how many workloads workloads.json has.
+const workloadCount = 14
+
 // ValidateReport enforces strict JSON schema correctness, environment metadata
 // completeness, and summary value consistency.
 func ValidateReport(report DashboardReport) error {
@@ -108,8 +111,8 @@ func ValidateReport(report DashboardReport) error {
 	if report.Environment.RunnerVersion == "" {
 		return fmt.Errorf("missing environment.runner_version field")
 	}
-	if len(report.Workloads) != 12 {
-		return fmt.Errorf("workload count mismatch: got %d, want 12", len(report.Workloads))
+	if len(report.Workloads) != workloadCount {
+		return fmt.Errorf("workload count mismatch: got %d, want %d", len(report.Workloads), workloadCount)
 	}
 	for i, w := range report.Workloads {
 		if w.Spec.Name == "" {

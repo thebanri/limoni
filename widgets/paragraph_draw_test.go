@@ -124,7 +124,7 @@ func TestParagraphWrapKeepsClusters(t *testing.T) {
 		{"combining accents", accent + accent + accent + accent, 3, []string{accent + accent + accent, accent}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := wrapText(tc.text, tc.width)
+			got := wrapText(nil, tc.text, tc.width)
 			if len(got) != len(tc.want) {
 				t.Fatalf("lines %q, want %q", got, tc.want)
 			}

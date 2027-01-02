@@ -17,7 +17,7 @@ where the comparison is currently out of date.
 | Limoni | this commit | ✅ Current |
 | Bubble Tea | **v1.3.10** | ⚠️ **Stale.** Bubble Tea v2 rebuilt its renderer on [Ultraviolet](https://github.com/charmbracelet/ultraviolet). v1 numbers do not describe v2. |
 | Bubble Tea v2 | — | ❌ **Not measured.** No runner links it. The renderer it is built on is measured instead; see the row below and [§2.4](#24-ultraviolet). |
-| Ultraviolet | **v0.0.0-20260703014108** | ✅ **Measured** via `uv.TerminalScreen`. [§2.4](#24-ultraviolet); three runs, one machine. |
+| Ultraviolet | **v0.0.0-20260910203606** | ✅ **Measured** via `uv.TerminalRenderer`, fed as Bubble Tea v2.4.2 feeds it. [§2.4](#24-ultraviolet); three runs, one machine. |
 | Ratatui | **0.30.2** | ✅ **Measured** on a rebuilt runner. [§2.5](#25-ratatui); three runs, one machine. |
 
 **Consequence:** any README statement comparing Limoni's rendering architecture to
@@ -110,11 +110,13 @@ go run ./benchmarks/runners/dashboard \
 
 ### 2.4 Ultraviolet
 
-`benchmarks/runners/ultraviolet` measures `uv.TerminalScreen` from
-`github.com/charmbracelet/ultraviolet` — the cell-based diffing layer that
-Bubble Tea v2 and Lip Gloss v2 are both built on, and the layer a Bubble Tea v2
-program actually drives. It exists because of a fairness problem in the v1
-runner:
+`benchmarks/runners/ultraviolet` measures `uv.TerminalRenderer` from
+`github.com/charmbracelet/ultraviolet`, the cell-based diffing layer under
+Bubble Tea v2 and Lip Gloss v2. It is set up as Bubble Tea v2.4.2 sets it up
+in `cursed_renderer.go`: full screen, scroll optimization on, and a row whose
+text did not change since the last frame is neither drawn nor diffed.
+
+It exists because of a fairness problem in the v1 runner:
 
 > **The v1 Bubble Tea runner and the Limoni runner do not measure the same
 > pipeline.** The v1 runner measures `Model.Update` + `Model.View` — building the
@@ -123,154 +125,147 @@ runner:
 > buffer **and** the full `buffer.Diff` that emits the escape sequences.
 > Any Limoni-vs-v1 ratio therefore compares different amounts of work.
 
-This runner closes that gap: cells in, diffed ANSI bytes out, colour profile
-pinned to TrueColor on both sides, same workload manifest, same machine.
-
 #### Why this is not labelled "Bubble Tea v2"
 
-It measures what it links, and **it does not link Bubble Tea**. Nothing in the
-runner imports `charm.land/bubbletea/v2`; the requirement that used to sit in
-its `go.mod` was unreferenced, and `go mod tidy` removed it. Earlier revisions
-of this document labelled these numbers "Bubble Tea v2 (v2.0.9)" — a version
-that was never linked into the binary that produced them.
-
-Ultraviolet is a fair proxy for v2's *rendering* cost and an unfair label for
-v2 itself: a Bubble Tea program also pays for its runtime, message dispatch and
-view construction, none of which is exercised here. So the comparison is
-published under the name of the thing being measured. The report's `target`
-field carries the exact module version, read from the binary's build info
-rather than typed by hand.
+It measures what it links, and **it does not link Bubble Tea**. A Bubble Tea
+program also pays for its runtime, message dispatch and view construction, none
+of which is exercised here. The report's `target` field carries the exact
+module version, read from the binary's build info rather than typed by hand.
 
 Measured here: `github.com/charmbracelet/ultraviolet
-v0.0.0-20260703014108-f5a850f9c2b7`.
+v0.0.0-20260910203606-6c9e17dc7a16`, the newest commit that builds with Go
+1.25, which every module in this repository has to. Later ones, and Bubble Tea
+v2.4.2 itself, declare `go 1.26.0`.
 
 #### Comparable workloads
 
 Three runs per implementation, 1,000 frames each, run sequentially on one
-machine: AMD Ryzen 5 5600, Linux 7.2.9, Go 1.27.1, 2026-10-04. The figure is
+machine: AMD Ryzen 5 5600, Linux 7.4.0, Go 1.27.5, 2027-01-02. The figure is
 the median p50 across the three runs; ± is the full spread,
-`(max − min) / median`. The Limoni runner uses every encoding the diff has,
-scroll regions and ICH/DCH included, as Ultraviolet uses all of its own
-([§2.6](#26-scroll-regions-and-ichdch-55)).
+`(max − min) / median`. Both sides use every encoding they have.
 
 | Workload | Limoni | Ultraviolet | ratio | Limoni bytes/frame | UV bytes/frame |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `table-10000` | 111.3 µs ±0% | 368.7 µs ±1% | 3.3× | 298 | 1136 |
-| `hundred-layers` | 79.5 µs ±2% | 329.1 µs ±0% | 4.1× | 110 | 11743 |
-| `virtual-1000000` | 84.3 µs ±8% | 442.2 µs ±4% | 5.2× | 0 | 1888 |
-| `resize` | 11.9 µs ±12% | 91.8 µs ±4% | 7.7× | 162 | 8 |
-| `full-redraw-120x40` | 58.8 µs ±0% | 475.6 µs ±0% | 8.1× | 377 | 6329 |
-| `single-cell-update` | 4.0 µs ±8% | 89.7 µs ±1% | 22.6× | 7 | 3 |
-| `text-heavy-120x40` | 9.5 µs ±12% | 348.6 µs ±1% | 36.7× | 0 | 0 |
-| `unicode-emoji` | 4.7 µs ±11% | 171.2 µs ±1% | 36.7× | 0 | 0 |
+| `typing` | **3.2 µs ±2%** | 7.8 µs ±2% | 2.4× | 9 | **1** |
+| `hundred-layers` | **89.0 µs ±0%** | 329.6 µs ±1% | 3.7× | **701** | 2214 |
+| `unicode-emoji` | **41.4 µs ±0%** | 206.4 µs ±1% | 5.0× | **2089** | 2505 |
+| `virtual-1000000` | **42.1 µs ±1%** | 226.0 µs ±3% | 5.4× | **257** | 262 |
+| `text-heavy-120x40` | **90.6 µs ±0%** | 487.8 µs ±0% | 5.4× | **4969** | 5696 |
+| `log-append` | **33.2 µs ±1%** | 197.6 µs ±1% | 6.0× | 71 | **48** |
+| `resize` | **35.8 µs ±0%** | 260.6 µs ±1% | 7.3× | **2513** | 3014 |
+| `full-redraw-120x40` | **55.0 µs ±2%** | 481.6 µs ±2% | 8.8× | **377** | 6303 |
+| `single-cell-update` | **2.1 µs ±23%** | 52.6 µs ±4% | 24.9× | 7 | **3** |
 
-The ratios are larger than in the previous run (3.8×–21.3×) mostly because the
-diff now skips unchanged rows with one memory compare each, not because of the
-scroll regions: those change no byte count in this suite. [§2.6](#26-scroll-regions-and-ichdch-55)
-has both, before and after, on the same machine.
+Byte counts were identical across all three runs for every workload and every
+implementation.
 
-Byte counts were **bit-identical across all three runs** for every workload and
-every implementation, so that column carries no spread.
+**Where Limoni loses.** In bytes, on the three smallest changes: Ultraviolet
+trusts where the last frame left the cursor, and Limoni addresses it again in
+every frame.
 
-The byte column moved sharply once the encoder learned to compress runs. A
-full-screen redraw went from 4,897 bytes to 377 by repeating a glyph with REP
-instead of writing it 120 times a row, and `resize` from 2,735 to 162 by
-erasing to end of line rather than painting the padding. Both runners are
-allowed the same class of encoding: Ultraviolet emits `ECH` and `REP` too, so
-enabling them on the Limoni side compares like with like rather than
-handicapping one.
+**Text that did not change.** `typing` is a screen of text in which one line
+gains a letter. On 2027-01-01 Limoni lost it, 18.8 µs to 7.9 µs: it split all
+24 rows into grapheme clusters again in every frame, where Bubble Tea compares
+rows of text first and leaves one to draw. Since then the buffer keeps the
+cells a string came out as, and copies them when the same string comes to the
+same place on cleared cells (`core/buffer/memo.go`). Both sides now skip that
+work, so `typing` times what is left. New text gained too, because on cleared
+cells there is no style to merge with and no wide character to cut:
+`text-heavy-120x40`, whose rows are new in every frame, took 118.6 µs before.
+Ratatui keeps nothing of the kind and splits every row, which is most of its
+ratio on `typing`.
 
 #### Workloads that are *not* comparable
 
-These are reported for completeness and should never be quoted as ratios.
+Reported by the runner for completeness, never quoted as ratios.
 
-| Workload | Limoni | Ultraviolet | Why it is not comparable |
+| Workload | Limoni | Ultraviolet | Why |
 | :--- | ---: | ---: | :--- |
-| `empty-frame` | 0.0 µs ±50% | 87.7 µs ±1% | Limoni measures a clean-frame fast path. Ultraviolet has no equivalent because a Bubble Tea program does not render an unchanged frame at all — the cost shown is `TerminalScreen.Render`'s unconditional full-screen copy, which a real app would never pay here. The resulting ratio is four digits wide and means nothing. |
-| `mouse-hit-test` | 0.8 µs ±1% | 87.3 µs ±4% | Limoni has spatial hit-testing; Ultraviolet has none. The UV figure is a one-line repaint, not the same algorithm. |
-| `async-update-burst` | 0.1 µs ±33% | 89.2 µs ±1% | Limoni measures Elm-runtime message dispatch. Ultraviolet has no runtime; the figure is a one-line repaint. |
-| `native-image-capability` | 9.6 µs ±1% | 65.4 µs ±1% | A capability comparison, per [§3](#workload-fairness-caveats): Limoni ships graphics protocols in-tree, Ultraviolet does not implement them at all. |
+| `table-10000` | 107.4 µs ±0% | 193.1 µs ±0% | Ultraviolet has no table. Limoni draws a grid and moves a selection bar; the other side scrolls plain rows. |
+| `empty-frame` | 0.0 µs ±33% | 0.0 µs ±25% | Both return before doing anything. |
+| `mouse-hit-test` | 0.8 µs ±24% | 53.4 µs ±4% | Limoni has spatial hit-testing; Ultraviolet has none. The figure is a one-line repaint. |
+| `async-update-burst` | 0.1 µs ±7% | 52.6 µs ±3% | Measures Limoni's Elm-runtime dispatch. Ultraviolet has no runtime. |
+| `native-image-capability` | 8.8 µs ±1% | 52.6 µs ±1% | A capability comparison, per [§3](#workload-fairness-caveats). |
 
-The only two measurements with meaningful run-to-run spread are Limoni's
-`empty-frame` and `async-update-burst`, and both are sub-microsecond, where
-timer granularity dominates. Neither is quoted as a ratio.
+#### Withdrawn: 3.3×–37×
+
+Until 2027-01-01 this section said Limoni was 3.3× to 36.7× faster. Those
+ratios are withdrawn. Reading the bytes each runner wrote, rather than its
+timings, showed four faults:
+
+1. **The screens were different.** In `text-heavy-120x40` and `unicode-emoji`,
+   the source of the 36.7×, Limoni drew a single paragraph of 76 characters
+   and Ultraviolet filled 40 and 24 lines. `hundred-layers` had borders on one
+   side only, `resize` did not resize on the other.
+2. **Seven of the twelve workloads wrote 0 bytes on Limoni's side.** The text
+   never changed, so they timed an unchanged frame.
+3. **The wrong layer.** The runner drove `uv.TerminalScreen`, described here as
+   the layer a Bubble Tea v2 program drives. It is not: Bubble Tea drives
+   `TerminalRenderer`. `TerminalScreen` copies every cell on every frame and
+   never turns scroll optimization on, which put a floor of ~88 µs under every
+   figure.
+4. **Nothing checked any of this.** Now each runner draws the text in
+   `benchmarks/scene.json`, and `benchmarks/runners/screens` plays the bytes of
+   all three into a terminal emulator and fails, in CI, when the screens
+   differ. CI also fails when a comparable workload writes nothing.
+
+Two scenes were added, `log-append` and `typing`, because they are what a
+terminal program does most.
+
+Measuring text that changes also found work to do in Limoni: `Paragraph`
+allocated 929 times a frame to wrap it (now none), and the diff wrote cursor
+addresses between words and did not scroll a list whose row numbers changed.
+The table above is after those fixes and the text copy. Before any of them
+`text-heavy-120x40` took 225 µs, `unicode-emoji` 94 µs, and `virtual-1000000` wrote 706 bytes a frame.
 
 #### What these numbers do and do not show
 
-- **They are one machine, one run.** No repetitions, no confidence intervals.
-  Treat them as a baseline, not a published result.
-- **Ultraviolet carries a ~88 µs floor on every workload.**
-  `TerminalScreen.Render` copies the whole screen every call — an unconditional
-  1,920-cell scan at 80×24 — where Limoni's diff short-circuits on a clean
-  buffer. That is a real architectural difference and it accounts for most of
-  the fixed cost in the UV column.
-- **But per-frame cost matters less for a Bubble Tea app than the ratios
-  suggest.** Such a program renders when its model changes, not on a timer, so
-  an idle application does not pay that cost repeatedly. Limoni's immediate mode
-  with `WithFPS` does render continuously, which is why its fast path exists.
-- **Byte counts are the more interesting column.** Limoni emits fewer bytes per
-  frame on `full-redraw` (4,897 vs 6,329), `table-10000` (298 vs 1,136) and
-  dramatically fewer on `hundred-layers` (124 vs 11,743). Emitted bytes, not CPU
-  time, is what determines responsiveness over SSH.
+- **They are one machine and one day.**
+- **Per-frame cost matters less for a Bubble Tea app than the ratios suggest.**
+  Such a program renders when its model changes, not on a timer.
+- **Byte counts are the more interesting column.** Emitted bytes, not CPU
+  time, decide how a program feels over SSH. There the two are close, with
+  `full-redraw` and `hundred-layers` the exceptions.
 - **Allocation counts are not directly comparable** and are omitted above:
-  Limoni's runner reuses buffers it owns, and this runner allocates a `Cell`
-  per glyph because that is Ultraviolet's API shape.
+  Limoni's runner reuses buffers it owns, and the other allocates a `Cell` per
+  glyph because that is Ultraviolet's API shape.
 
 #### The 4,700× that was a harness bug
 
-The first version of this runner drove Ultraviolet's `TerminalRenderer`
-directly and reported that Limoni was **4,700× faster** on `empty-frame`. That
-figure was an artifact of the harness and says nothing about either library.
+The first version of this runner drove `TerminalRenderer` directly and reported
+that Limoni was **4,700× faster** on `empty-frame`. That figure was an artifact
+of the harness and says nothing about either library.
 
-`TerminalRenderer` returns early when no line is marked as touched, and it is
-`TerminalScreen` that resets those marks. By going around the screen, the
-harness left every line marked touched, so every frame re-scanned the whole
-buffer. An unchanged frame took ~195 µs. Once the marks were reset it took
-~42 ns, the same order as Limoni's own clean-frame fast path. The runner was
-rewritten against `uv.TerminalScreen`, and its numbers were withheld until then
-(commit `82d52c2`).
+`TerminalRenderer` returns early when no line is marked as touched. The harness
+never cleared those marks, so every frame re-scanned the whole buffer: an
+unchanged frame took ~195 µs, and ~42 ns once they were cleared. The fix at the
+time was to go through `TerminalScreen`, which clears them (commit `82d52c2`),
+and brought the faults above; the runner now drives the renderer and clears the
+marks itself.
 
 This is where the rule this document follows comes from: *a number that looks
-too good is a bug in the harness until proven otherwise.* §2.5 has a second
-example, where the rule caught an impossible regression.
+too good is a bug in the harness until proven otherwise.* 36.7× should have met
+it.
 
 #### Reproducing
 
 ```bash
-cd benchmarks/runners/ultraviolet
-go run . -output ../../../benchmark-results/ultraviolet.json
-```
+./benchmarks/compare.sh
 
-Requires Go ≥ 1.25.
+# what each runner draws, compared
+export BENCH_DUMP=$(mktemp -d)
+go run ./benchmarks/runners/limoni
+go -C benchmarks/runners/ultraviolet run .
+(cd benchmarks/runners/ratatui && cargo run --release)
+go -C benchmarks/runners/screens run . "$BENCH_DUMP"
+```
 
 ### 2.5 Ratatui
 
 `benchmarks/runners/ratatui` measures Ratatui 0.30.2 through
 `CrosstermBackend` writing into an in-memory sink, behind a `Viewport::Fixed`
 so no tty is required. The measured pipeline is cells in, diffed ANSI bytes
-out — the same pipeline the Limoni runner measures, since `buffer.Diff` also
-syncs its back buffer and both sides therefore diff against the frame they last
-emitted.
-
-#### What the previous runner got wrong
-
-The 0.29 runner's numbers should not be compared against anything, including
-its own successor. Four defects, in descending order of severity:
-
-1. **`BytesPerFrame` was fabricated.** It summed `cell.symbol().len() + 10`
-   over every cell of a `TestBackend` buffer — a constant 21,120 bytes for an
-   empty 80×24 frame, which is not a quantity Ratatui ever emits. The column
-   was never measuring output.
-2. **Two workloads rendered nothing like their Limoni counterparts.**
-   `full-redraw-120x40` drew one unchanging glyph, so after the first frame the
-   diff had nothing to emit; Limoni's advances the glyph and the colours every
-   step. `hundred-layers` drew `Block::default()` — borderless and titleless,
-   i.e. no cells at all — at fixed positions, against Limoni's bordered, titled,
-   moving blocks.
-3. **Fixtures were built inside the timed region.** `table-10000` cloned a
-   10,000-element `Vec<Row>` per frame and reported 80,049 allocations per
-   frame with a p50 of 2.1 ms that was largely memcpy.
-4. **`table-10000` did not scroll,** contrary to [§4](#4-measurement-rules).
+out — the same pipeline the Limoni runner measures.
 
 #### Comparable workloads
 
@@ -280,47 +275,49 @@ full spread.
 
 | Workload | Limoni | Ratatui 0.30.2 | ratio | Limoni bytes/frame | Ratatui bytes/frame |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `hundred-layers` | 79.5 µs ±2% | 104.0 µs ±0% | 1.3× | 110 | 911 |
-| `virtual-1000000` | 84.3 µs ±8% | 141.6 µs ±1% | 1.7× | 0 | 25 |
-| `full-redraw-120x40` | 58.8 µs ±0% | 174.4 µs ±0% | 3.0× | 377 | 5828 |
-| `single-cell-update` | 4.0 µs ±8% | 16.2 µs ±3% | 4.1× | 7 | 32 |
-| `unicode-emoji` | 4.7 µs ±11% | 29.3 µs ±1% | 6.3× | 0 | 25 |
-| `text-heavy-120x40` | 9.5 µs ±12% | 66.7 µs ±2% | 7.0× | 0 | 25 |
-| `resize` | 11.9 µs ±12% | 89.9 µs ±0% | 7.5× | 162 | 1856 |
+| `hundred-layers` | **89.0 µs ±0%** | 111.5 µs ±1% | 1.3× | **701** | 1010 |
+| `log-append` | **33.2 µs ±1%** | 101.8 µs ±2% | 3.1× | **71** | 1109 |
+| `full-redraw-120x40` | **55.0 µs ±2%** | 171.0 µs ±1% | 3.1× | **377** | 5828 |
+| `unicode-emoji` | **41.4 µs ±0%** | 130.8 µs ±1% | 3.2× | **2089** | 3778 |
+| `virtual-1000000` | **42.1 µs ±1%** | 143.9 µs ±1% | 3.4× | **257** | 731 |
+| `text-heavy-120x40` | **90.6 µs ±0%** | 329.0 µs ±1% | 3.6× | **4969** | 7635 |
+| `resize` | **35.8 µs ±0%** | 211.1 µs ±2% | 5.9× | **2513** | 7153 |
+| `single-cell-update` | **2.1 µs ±23%** | 18.1 µs ±73% | 8.6× | **7** | 32 |
+| `typing` | **3.2 µs ±2%** | 60.1 µs ±1% | 18.7× | **9** | 34 |
 
-Byte counts were bit-identical across all three runs.
-
-`hundred-layers` was the one workload Ratatui won, once the harness was fixed so
-that both runners drew the same bordered, titled, moving blocks: 164 µs against
-106 µs. That deficit is what sent a profiler at the draw path, and it found
-`cell.RuneWidth` accounting for 39% of a layered frame — twenty range
-comparisons per cell written, box drawing included. With it answering from a
-lookup table the workload runs at 71.7 µs and the result reverses. Limoni also
-emits 124 bytes a frame here against 911, which is the trade the cell-grid
-architecture is meant to make.
+The ±73% is one slow run of three; the other two agree with each other.
 
 Ratatui carries a ~16 µs floor on every workload and never emits fewer than 25
 bytes a frame: `Terminal::draw` resets the back buffer and the backend writes
 cursor-visibility and positioning sequences unconditionally. That floor is
-inherent to the engine, not to this harness.
+inherent to the engine, not to this harness. `virtual-1000000` goes through
+Ratatui's `Table`, which also solves column widths every frame; Limoni's side
+draws prepared rows.
 
 #### Not comparable
 
 | Workload | Limoni | Ratatui 0.30.2 | Why |
 | :--- | ---: | ---: | :--- |
-| `table-10000` | 162.8 µs ±1% | 2722.4 µs ±4% | Structural, not like-for-like. Limoni's `Table` holds its rows and redraws the visible window; Ratatui's `Table` takes ownership of a row iterator, so an application rebuilds all 10,000 rows every frame. That is idiomatic Ratatui, not a harness artifact — but it is a different amount of work. |
-| `empty-frame` | 0.0 µs ±33% | 15.3 µs ±0% | Limoni has a clean-frame fast path keyed off a dirty flag; Ratatui rescans the buffer unconditionally. |
-| `mouse-hit-test` | 0.8 µs ±25% | 19.8 µs ±0% | Limoni has spatial hit-testing; Ratatui has none. The Ratatui figure is a one-block repaint, not the same algorithm. |
-| `async-update-burst` | 0.1 µs ±25% | 15.3 µs ±0% | Measures Limoni's Elm-runtime dispatch. Ratatui has no runtime to exercise. |
-| `native-image-capability` | 9.6 µs ±0% | 19.8 µs ±0% | Limoni ships graphics protocols in-tree; Ratatui requires a third-party crate. |
+| `table-10000` | 107.4 µs ±0% | 2713.1 µs ±6% | Structural, not like-for-like. Limoni's `Table` holds its rows and redraws the visible window; Ratatui's `Table` takes ownership of a row iterator, so an application rebuilds all 10,000 rows every frame. That is idiomatic Ratatui, not a harness artifact — but it is a different amount of work. |
+| `empty-frame` | 0.0 µs ±33% | 16.8 µs ±0% | Limoni has a clean-frame fast path keyed off a dirty flag; Ratatui rescans the buffer unconditionally. |
+| `mouse-hit-test` | 0.8 µs ±24% | 21.3 µs ±2% | Limoni has spatial hit-testing; Ratatui has none. The Ratatui figure is a one-block repaint. |
+| `async-update-burst` | 0.1 µs ±7% | 16.8 µs ±3% | Measures Limoni's Elm-runtime dispatch. Ratatui has no runtime to exercise. |
+| `native-image-capability` | 8.8 µs ±1% | 21.2 µs ±0% | Limoni ships graphics protocols in-tree; Ratatui requires a third-party crate. |
 
-#### 0.29 → 0.30 on the same harness
+#### What earlier runners got wrong
 
-Holding the runner constant and changing only the Ratatui version, 0.30 is
-faster nearly everywhere — `empty-frame` −40%, `single-cell-update` −39%,
-`async-update-burst` −39%, `mouse-hit-test` −27%, `text-heavy` −14% — with byte
-counts identical on every workload but `resize`, which grew from 306 to 1856
-bytes per frame as 0.30 clears more on a viewport change.
+Numbers from before 2027-01-01 should not be compared with the table above.
+The text scenes drew one line that never changed, on both sides, so they timed
+an unchanged frame ([§2.4](#withdrawn-3337)).
+
+The 0.29 runner had four more defects: it made up its byte counts
+(`cell.symbol().len() + 10` summed over every cell), drew one unchanging glyph
+in `full-redraw-120x40` and nothing at all in `hundred-layers`, built fixtures
+inside the timed region, and did not scroll `table-10000`.
+
+Fixing `hundred-layers` in its successor showed Ratatui ahead, 106 µs against
+164. That sent a profiler at Limoni's draw path, where `cell.RuneWidth` was 39%
+of a layered frame; it answers from a table now and the result reversed.
 
 #### A worked example of the harness-bug rule
 
@@ -338,9 +335,8 @@ was caught by CI failing outright, not by the number looking wrong; the run had
 been green locally: compiling is not verifying.
 
 With the size query answered from a fixed value — which is what an in-memory
-benchmark must do — `resize` on 0.30 is 97.5 µs against 0.29's 57 µs. A 1.7×
-increase, attributable to the extra clearing work 0.30 genuinely does, and now
-published as a comparable workload. Reproducibility was no defence here: the
+benchmark must do — `resize` on 0.30 was 97.5 µs against 0.29's 57 µs, a 1.7×
+increase from the extra clearing work 0.30 genuinely does. Reproducibility was no defence here: the
 wrong number was stable to ±3% precisely because the terminal answered
 consistently.
 
@@ -362,7 +358,8 @@ The diff can move rows that scrolled (DECSTBM + SU/SD) and shift text within
 a row (ICH/DCH). Applications get both by default; the Limoni runner had
 neither, so no published byte count included them. Turning them on in the
 runner is what this section measures: Limoni only, three runs each, same
-machine and day as above.
+machine, 2026-10-04. The workloads have changed since
+([§2.4](#withdrawn-3337)): these rows compare with each other only.
 
 | Workload | off, before | on, before the fix | on, now | bytes/frame |
 | :--- | ---: | ---: | ---: | ---: |
@@ -393,8 +390,8 @@ only when it writes fewer cells than the plain diff would.
 **Where it is still slower.** `table-10000` costs 111.3 µs against 93.2 µs
 with the option off, and `full-redraw-120x40` 58.8 against 56.3. In both the
 content really moves, so the search runs, finds a shift, and the cost check
-then turns it down. That is the price of looking. None of this suite's
-workloads is a log gaining a line, where scrolling pays: 1,189 bytes become
+then turns it down. That is the price of looking. Where scrolling pays is a log
+gaining a line: 1,189 bytes become
 125 for an 80×24 frame (`core/buffer/vt_test.go`), and the diff with the
 option on handles that case in 29 µs (`BenchmarkDiff_ScrollRegions_LogScroll`).
 
@@ -409,15 +406,17 @@ idiomatic style of their own framework — not when one is hand-optimised.
 | `empty-frame` | Clean-frame fast path: no cells mutated |
 | `full-redraw-120x40` | Every cell in a 120×40 viewport mutated |
 | `single-cell-update` | Minimal dirty region, worst case for diff overhead |
-| `text-heavy-120x40` | 40 lines of wrapped text with styling |
-| `unicode-emoji` | Wide characters and emoji in the cell grid |
+| `text-heavy-120x40` | 40 lines of wrapped text, a different page every frame |
+| `unicode-emoji` | 24 lines with wide characters and emoji, a different page every frame |
 | `table-10000` | Scrolling selection through a 10,000-row table |
-| `virtual-1000000` | Virtual paging across 1,000,000 rows |
+| `virtual-1000000` | A list of 1,000,000 rows, scrolled five rows a frame |
 | `mouse-hit-test` | Spatial hit-testing across 100 click regions |
 | `hundred-layers` | 100 overlapping widgets (Ratatui parity scenario) |
-| `resize` | Viewport reallocation and reflow |
+| `resize` | A screen of text drawn at alternating sizes |
 | `async-update-burst` | Elm-runtime message dispatch throughput |
 | `native-image-capability` | Graphics-protocol encode path |
+| `log-append` | A log gaining one line a frame |
+| `typing` | One letter a frame typed under a screen of text |
 
 ### Workload fairness caveats
 

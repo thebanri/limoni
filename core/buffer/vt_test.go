@@ -135,6 +135,8 @@ func (v *vt) feed(out []byte) {
 		switch final {
 		case 'H':
 			v.y, v.x = arg(0, 1)-1, arg(1, 1)-1
+		case 'C':
+			v.x += arg(0, 1)
 		case 'm':
 			v.sgrActive = !(params == "" || params == "0")
 		case 'X':

@@ -51,8 +51,8 @@
 use ratatui::{
     backend::{ClearType, CrosstermBackend, WindowSize},
     layout::{Constraint, Position, Rect, Size},
-    style::Color,
-    widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap},
+    style::{Color, Style},
+    widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wrap},
     Frame, Terminal, TerminalOptions, Viewport,
 };
 use serde::{Deserialize, Serialize};
@@ -86,7 +86,7 @@ unsafe impl GlobalAlloc for Counter {
 #[global_allocator]
 static A: Counter = Counter;
 
-const RUNNER_VERSION: &str = "v2.0.0";
+const RUNNER_VERSION: &str = "v3.0.0";
 const WARMUP: usize = 10;
 
 /// Workloads Ratatui has no equivalent for, or that exercise a structurally
@@ -216,30 +216,95 @@ fn cpu_model() -> Option<String> {
     None
 }
 
+/// The text every runner draws (benchmarks/scene.json).
+#[derive(Deserialize)]
+struct SceneText {
+    text: Vec<String>,
+    unicode: Vec<String>,
+}
+
+const SCENE_PAGES: usize = 16;
+const TYPED: &str = "the quick brown fox jumps over the lazy dog and types one letter a frame";
+
+/// benchmarks.ScenePage, one string a page.
+fn scene_pages(lines: &[String], height: usize) -> Vec<String> {
+    (0..SCENE_PAGES)
+        .map(|p| {
+            (0..height)
+                .map(|y| lines[(y * (2 + p % 8) + p) % lines.len()].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect()
+}
+
+/// benchmarks.Scene.LogRows.
+fn log_rows(step: usize, height: usize) -> Vec<String> {
+    (step..step + height)
+        .map(|k| {
+            format!(
+                "12:{:02}:{:02} INFO  request {:06} served in {:3} ms",
+                k / 60 % 60,
+                k % 60,
+                k,
+                k * 37 % 250
+            )
+        })
+        .collect()
+}
+
+/// benchmarks.Scene.TypingRows.
+fn typing_rows(lines: &[String], step: usize, height: usize) -> Vec<String> {
+    let mut rows = lines[..height - 3].to_vec();
+    rows.push(String::new());
+    rows.push(format!("> {}", &TYPED[..step % TYPED.len() + 1]));
+    rows.push(String::new());
+    rows
+}
+
 /// Data the scenes render, built once so no fixture construction lands inside
 /// a timed region.
 struct Fixtures {
     layer_titles: Vec<String>,
     table_rows: Vec<[String; 3]>,
     virtual_rows: Vec<[String; 3]>,
+    pages: Vec<String>,
+    frames: Vec<Vec<String>>,
 }
 
 impl Fixtures {
-    fn new() -> Self {
+    fn new(spec: &Spec, scene: &SceneText) -> Self {
+        let height = spec.height as usize;
         Self {
-            layer_titles: (0..100).map(|i| format!("Layer {i}")).collect(),
+            layer_titles: (0..100).map(|i| format!("─ L{i} ")).collect(),
             table_rows: (0..10_000)
                 .map(|i| [i.to_string(), "process".into(), "running".into()])
                 .collect(),
-            virtual_rows: (0..40)
+            virtual_rows: (0..spec.iterations * 5 + height)
                 .map(|i| {
                     [
                         format!("#{i:06}"),
-                        format!("örnek kayıt {i}"),
+                        format!("record {i}"),
                         "viewport cache".into(),
                     ]
                 })
                 .collect(),
+            pages: match spec.name.as_str() {
+                "text-heavy-120x40" => scene_pages(&scene.text, height),
+                "unicode-emoji" => scene_pages(&scene.unicode, height),
+                _ => Vec::new(),
+            },
+            frames: match spec.name.as_str() {
+                // Ten rows more than the spec, for the larger of the two sizes.
+                "resize" => vec![(0..height + 10)
+                    .map(|y| scene.unicode[y * 2 % scene.unicode.len()].clone())
+                    .collect()],
+                "log-append" => (0..spec.iterations).map(|i| log_rows(i, height)).collect(),
+                "typing" => (0..spec.iterations)
+                    .map(|i| typing_rows(&scene.unicode, i, height))
+                    .collect(),
+                _ => Vec::new(),
+            },
         }
     }
 }
@@ -390,22 +455,23 @@ fn render_scene(
             }
         }
         "single-cell-update" => {
-            let symbol = if step.is_multiple_of(2) { "X" } else { "Y" };
-            frame.render_widget(Paragraph::new(symbol), Rect::new(0, 0, 1, 1));
+            let text = if step.is_multiple_of(2) {
+                "Ynitial frame state"
+            } else {
+                "Xnitial frame state"
+            };
+            frame.render_widget(Paragraph::new(text), Rect::new(0, 0, area.width, 1));
         }
-        "text-heavy-120x40" => {
-            frame.render_widget(
-                Paragraph::new("Limoni benchmark ✓ 日本語. Heavy text rendering test for performance analysis.")
-                    .wrap(Wrap { trim: false }),
-                area,
-            );
+        "text-heavy-120x40" | "unicode-emoji" => {
+            let page = fx.pages[step % fx.pages.len()].as_str();
+            frame.render_widget(Paragraph::new(page).wrap(Wrap { trim: false }), area);
         }
-        "unicode-emoji" => {
-            frame.render_widget(
-                Paragraph::new("Unicode emoji test: 🚀 🍎 🦊 💻 🌟 日本語. Multibyte CJK and complex symbols verification.")
-                    .wrap(Wrap { trim: false }),
-                area,
-            );
+        "log-append" | "typing" | "resize" => {
+            let buffer = frame.buffer_mut();
+            let rows = &fx.frames[step % fx.frames.len()];
+            for (y, row) in rows.iter().take(area.height as usize).enumerate() {
+                buffer.set_string(0, y as u16, row, Style::default());
+            }
         }
         "table-10000" => {
             // Rebuilding rows every frame is how a Ratatui application works:
@@ -425,7 +491,7 @@ fn render_scene(
         "virtual-1000000" => {
             // Virtual paging: only the visible window is ever materialised.
             let table = Table::new(
-                rows_from(&fx.virtual_rows),
+                rows_from(&fx.virtual_rows[step * 5..step * 5 + area.height as usize]),
                 [
                     Constraint::Length(10),
                     Constraint::Length(30),
@@ -441,8 +507,11 @@ fn render_scene(
             // Bordered and titled, and moving with the step, matching the
             // Limoni runner. Plain `Block::default()` draws nothing at all.
             for (i, title) in fx.layer_titles.iter().enumerate() {
-                let offset = i + step;
+                let offset = i + step + 1;
                 let layer = Rect::new((offset % 70) as u16, (offset % 20) as u16, 10, 3);
+                // A Block leaves what is under it showing through; Clear is how
+                // a Ratatui application draws one layer over another.
+                frame.render_widget(Clear, layer);
                 frame.render_widget(Block::bordered().title(title.as_str()), layer);
             }
         }
@@ -460,7 +529,7 @@ fn run_frame(
     spec: &Spec,
 ) -> io::Result<()> {
     if name == "resize" {
-        let size = if step.is_multiple_of(2) {
+        let size = if !step.is_multiple_of(2) {
             Rect::new(0, 0, spec.width + 20, spec.height + 10)
         } else {
             Rect::new(0, 0, spec.width, spec.height)
@@ -495,10 +564,16 @@ fn main() -> io::Result<()> {
     let data = fs::read_to_string(&manifest_path).expect("failed to read workloads.json");
     let specs: Vec<Spec> = serde_json::from_str(&data).expect("failed to parse workloads.json");
 
+    let scene_path = manifest_path.replace("workloads.json", "scene.json");
+    let scene: SceneText =
+        serde_json::from_str(&fs::read_to_string(scene_path).expect("failed to read scene.json"))
+            .expect("failed to parse scene.json");
+    let dump = env::var("BENCH_DUMP").ok(); // see benchmarks/runners/screens
+
     let mut workloads = Vec::with_capacity(specs.len());
 
     for spec in specs {
-        let fx = Fixtures::new();
+        let fx = Fixtures::new(&spec, &scene);
         let mut table_state = TableState::default();
 
         let sink = Sink::new();
@@ -512,6 +587,25 @@ fn main() -> io::Result<()> {
                 viewport: Viewport::Fixed(Rect::new(0, 0, spec.width, spec.height)),
             },
         )?;
+
+        if let Some(dir) = &dump {
+            sink.reset();
+            for step in 0..30 {
+                run_frame(
+                    &spec.name,
+                    &mut terminal,
+                    step,
+                    &fx,
+                    &mut table_state,
+                    &spec,
+                )?;
+            }
+            fs::write(
+                format!("{dir}/ratatui-{}.ansi", spec.name),
+                sink.0.borrow().as_slice(),
+            )?;
+            continue;
+        }
 
         for step in 0..WARMUP {
             sink.reset();
@@ -579,6 +673,10 @@ fn main() -> io::Result<()> {
             spec,
             comparable,
         });
+    }
+
+    if dump.is_some() {
+        return Ok(());
     }
 
     let report = Report {

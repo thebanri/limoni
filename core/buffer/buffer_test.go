@@ -1,6 +1,7 @@
 package buffer
 
 import (
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -277,5 +278,15 @@ func TestBufferOrphanWideCharacters(t *testing.T) {
 	}
 	if buf.CellAt(3, 0).Content != cell.RuneContinuation {
 		t.Errorf("Cell 3 want RuneContinuation after SetCell wide rune, got U+%04X", buf.CellAt(3, 0).Content)
+	}
+}
+
+func TestInvalidBytesDoNotCutTheLine(t *testing.T) {
+	for _, s := range []string{"ab\uFFFDcd", "ab\xffcd"} {
+		b := NewBuffer(cell.NewRect(0, 0, 8, 1))
+		b.SetString(0, 0, s, cell.Style{})
+		if got := strings.TrimRight(b.Snapshot(), " \n"); got != "ab\uFFFDcd" {
+			t.Errorf("%q drew as %q", s, got)
+		}
 	}
 }

@@ -150,6 +150,11 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 
 	cursorX := uint16(9999)
 	cursorY := uint16(9999)
+	// Something other than ASCII was written since the cursor was last
+	// placed. Terminals disagree on the width of some of it (emoji, ambiguous
+	// characters), so the next move names the column rather than counting
+	// from where the cursor should be.
+	unsure := false
 
 	for y := uint16(0); y < height; y++ {
 		first := int(-1)
@@ -257,7 +262,8 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 			// Run compression. A row of identical cells is common — padding,
 			// cleared regions, rules, fills — and writing it literally is the
 			// single largest avoidable cost in the emitted stream.
-			if opts.EraseChar || opts.RepeatChar {
+			isBlank := frontCell.Content == ' ' || frontCell.Content == 0
+			if (isBlank && opts.EraseChar) || (!isBlank && opts.RepeatChar) {
 				run := uint16(1)
 				for nx := x + 1; nx <= uint16(last); nx++ {
 					nIdx := int(y)*int(width) + int(nx)
@@ -272,13 +278,13 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 					run++
 				}
 
-				isBlank := frontCell.Content == ' ' || frontCell.Content == 0
 				glyphWidth := cell.RuneWidth(frontCell.Content)
 
 				switch {
 				case opts.EraseChar && isBlank && run >= minEraseRun:
 					if cursorX != x || cursorY != y {
-						out = appendCursor(out, x, y)
+						out = appendMove(out, front, cursorX, cursorY, x, y, currentStyle, unsure)
+						unsure = false
 					}
 					if frontCell.Style != currentStyle {
 						out, currentStyle = appendStyle(out, currentStyle, frontCell.Style, trueColor, colors256, links, front.StyleCache)
@@ -297,7 +303,8 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 
 				case opts.RepeatChar && !isBlank && !cell.IsCluster(frontCell.Content) && glyphWidth == 1 && run >= minRepeatRun:
 					if cursorX != x || cursorY != y {
-						out = appendCursor(out, x, y)
+						out = appendMove(out, front, cursorX, cursorY, x, y, currentStyle, unsure)
+						unsure = false
 					}
 					if frontCell.Style != currentStyle {
 						out, currentStyle = appendStyle(out, currentStyle, frontCell.Style, trueColor, colors256, links, front.StyleCache)
@@ -306,6 +313,7 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 					out = append(out, "\x1b["...)
 					out = strconv.AppendInt(out, int64(run-1), 10)
 					out = append(out, 'b')
+					unsure = unsure || frontCell.Content > '~'
 					cursorX, cursorY = x+run, y
 					if cursorX >= width {
 						cursorX, cursorY = 9999, 9999
@@ -319,7 +327,8 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 			}
 
 			if cursorX != x || cursorY != y {
-				out = appendCursor(out, x, y)
+				out = appendMove(out, front, cursorX, cursorY, x, y, currentStyle, unsure)
+				unsure = false
 				cursorX = x
 				cursorY = y
 			}
@@ -353,6 +362,9 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 
 			*backCell = *frontCell
 
+			if frontCell.Content > '~' {
+				unsure = true
+			}
 			if w == 2 && x+1 < width {
 				back.Content[idx+1] = front.Content[idx+1]
 			}
@@ -367,6 +379,43 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 
 	front.IsDirty = false
 	return out, nil
+}
+
+// shortGap is the longest run of unchanged cells written again rather than
+// jumped over: a move along the row (CUF) is four bytes or more.
+const shortGap = 4
+
+// appendMove brings the cursor from (cx, cy) to (x, y). Along a row it writes
+// the cells in between again when they are few and in the style already set —
+// the space between two changed words — and moves by CUF when they are not;
+// both are shorter than CUP, which names the row and the column.
+// A cx of 9999 is an unknown cursor, and unsure one that may be off.
+func appendMove(out []byte, front *Buffer, cx, cy, x, y uint16, style cell.Style, unsure bool) []byte {
+	if unsure || cy != y || cx >= x {
+		return appendCursor(out, x, y)
+	}
+	if x-cx <= shortGap {
+		row := int(y) * int(front.Area.Width)
+		gap := front.Content[row+int(cx) : row+int(x)]
+		plain := true
+		for i := range gap {
+			if c := gap[i].Content; gap[i].Style != style || c < ' ' || c > '~' {
+				plain = false
+				break
+			}
+		}
+		if plain {
+			for i := range gap {
+				out = append(out, byte(gap[i].Content))
+			}
+			return out
+		}
+	}
+	out = append(out, "\x1b["...)
+	if x-cx > 1 {
+		out = appendUint16(out, x-cx)
+	}
+	return append(out, 'C')
 }
 
 // isBlankCell reports whether a cell renders as a space, which is what makes
