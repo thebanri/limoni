@@ -4,28 +4,34 @@
 // two on the other. Each runner, started with BENCH_DUMP=<dir>, writes the
 // bytes of every workload's first 30 frames there instead of measuring; this
 // plays them into a terminal emulator and compares the text on screen.
+// For the full redraw we also check the foreground and background colors.
 //
 //	BENCH_DUMP=/tmp/d <runner>   # limoni, ultraviolet, ratatui
 //	go run . /tmp/d
+//	go run . /tmp/d bubbletea-v2   # compare just this runner with Limoni
 package main
 
 import (
 	"bytes"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/vt"
 )
 
-// same lists the workloads whose ratios are published, and their size.
-var same = []struct {
+type workload struct {
 	name string
 	w, h int
-}{
+}
+
+// The workloads whose ratios are compared, and their size.
+var same = []workload{
 	{"full-redraw-120x40", 120, 40},
 	{"single-cell-update", 80, 24},
 	{"text-heavy-120x40", 120, 40},
@@ -39,7 +45,12 @@ var same = []struct {
 
 var rep = regexp.MustCompile(`([^\x00-\x7f])\x1b\[(\d+)b`)
 
-func screen(path string, w, h int) ([]string, error) {
+func matches(c color.Color, want color.RGBA) bool {
+	return c != nil && color.RGBAModel.Convert(c) == want
+}
+
+func screen(path string, s workload, mapNL bool) ([]string, error) {
+	w, h := s.w, s.h
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -53,7 +64,11 @@ func screen(path string, w, h int) ([]string, error) {
 	})
 	term := vt.NewEmulator(w, h)
 	// Grapheme clusters, as the runners assume (mode 2027).
-	if _, err := term.Write(append([]byte("\x1b[?2027h"), data...)); err != nil {
+	modes := "\x1b[?2027h"
+	if mapNL {
+		modes += "\x1b[20h" // Line Feed/New Line Mode
+	}
+	if _, err := term.Write(append([]byte(modes), data...)); err != nil {
 		return nil, err
 	}
 	rows := make([]string, h)
@@ -61,6 +76,15 @@ func screen(path string, w, h int) ([]string, error) {
 		var b strings.Builder
 		for x := 0; x < w; {
 			c := term.CellAt(x, y)
+			if s.name == "full-redraw-120x40" {
+				// The 30th frame has step 29. A missing color falls back to
+				// the terminal default and can hide work from the comparison.
+				fg := color.RGBA{R: 29 * 3, G: 200, B: 120, A: 255}
+				bg := color.RGBA{R: 20, G: 20, B: uint8(y), A: 255}
+				if c == nil || !matches(c.Style.Fg, fg) || !matches(c.Style.Bg, bg) {
+					return nil, fmt.Errorf("%s at (%d, %d): expected foreground %v and background %v", filepath.Base(path), x, y, fg, bg)
+				}
+			}
 			if c == nil || c.Content == "" {
 				b.WriteByte(' ')
 				x++
@@ -75,15 +99,31 @@ func screen(path string, w, h int) ([]string, error) {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: screens <dump dir>")
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: screens <dump dir> [runner ...]")
 		os.Exit(2)
 	}
+	impls := os.Args[2:]
+	if len(impls) == 0 {
+		impls = []string{"ultraviolet", "ratatui"}
+	}
+	for _, name := range impls {
+		switch name {
+		case "ultraviolet", "ratatui", "bubbletea-v2":
+		default:
+			fmt.Fprintf(os.Stderr, "unknown comparison runner %q\n", name)
+			os.Exit(2)
+		}
+	}
+	impls = append([]string{"limoni"}, impls...)
 	failed := false
 	for _, s := range same {
 		var want []string
-		for _, impl := range []string{"limoni", "ultraviolet", "ratatui"} {
-			got, err := screen(filepath.Join(os.Args[1], impl+"-"+s.name+".ansi"), s.w, s.h)
+		for _, impl := range impls {
+			// With no input TTY Bubble Tea v2.0.9 assumes the terminal
+			// maps LF to CRLF on Unix. Leave its emitted bytes intact.
+			mapNL := impl == "bubbletea-v2" && runtime.GOOS != "windows"
+			got, err := screen(filepath.Join(os.Args[1], impl+"-"+s.name+".ansi"), s, mapNL)
 			if err != nil {
 				fmt.Println(err)
 				os.Exit(1)

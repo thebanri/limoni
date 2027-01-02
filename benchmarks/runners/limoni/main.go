@@ -99,13 +99,13 @@ func main() {
 			runFn = func() []byte {
 				front.Clear()
 				ch := rune('A' + (step % 26))
-				fg := cell.Color((step * 3) % 256)
+				fg := cell.NewColorRGB(uint8(step*3%256), 200, 120)
 				step++
 				for y := uint16(0); y < spec.Height; y++ {
 					for x := uint16(0); x < spec.Width; x++ {
 						front.SetCell(x, y, cell.Cell{
 							Content: ch,
-							Style:   cell.Style{Fg: fg, Bg: cell.Color(y)},
+							Style:   cell.Style{Fg: fg, Bg: cell.NewColorRGB(20, 20, uint8(y))},
 						})
 					}
 				}
