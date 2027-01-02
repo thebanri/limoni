@@ -109,14 +109,19 @@ func diff(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, error) {
 	}
 
 	// Count modified cells, skipping unchanged rows with one memory compare
-	// each: most rows of most frames are unchanged.
+	// each. Keep the range of changed rows so a sparse update needn't
+	// compare every row a second time.
 	dirtyCount := 0
+	firstRow, endRow := height, uint16(0)
 	w := int(width)
-	for start := 0; start < totalCells; start += w {
+	for y := range height {
+		start := int(y) * w
 		fr, br := front.Content[start:start+w], back.Content[start:start+w]
 		if rowsEqual(fr, br) {
 			continue
 		}
+		firstRow = min(firstRow, y)
+		endRow = y + 1
 		for i := range fr {
 			if fr[i] != br[i] {
 				dirtyCount++
@@ -135,7 +140,7 @@ func diff(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, error) {
 		return diffFullStream(front, back, out, opts)
 	}
 
-	return diffSparse(front, back, out, opts)
+	return diffSparseRows(front, back, out, opts, firstRow, endRow)
 }
 
 // DiffSparse executes Case A: sparse differential rendering using cursor jumps (CUP)
@@ -149,9 +154,12 @@ func DiffSparse(front, back *Buffer, out []byte, trueColor, colors256 bool) ([]b
 const unknownCoord = ^uint16(0)
 
 func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, error) {
+	return diffSparseRows(front, back, out, opts, 0, front.Area.Height)
+}
+
+func diffSparseRows(front, back *Buffer, out []byte, opts DiffOptions, firstRow, endRow uint16) ([]byte, error) {
 	trueColor, colors256, links := opts.TrueColor, opts.Colors256, opts.Hyperlinks
 	width := front.Area.Width
-	height := front.Area.Height
 
 	var currentStyle cell.Style
 	currentStyle.Reset()
@@ -163,7 +171,7 @@ func diffSparse(front, back *Buffer, out []byte, opts DiffOptions) ([]byte, erro
 	// from where the cursor should be.
 	unsure := false
 
-	for y := uint16(0); y < height; y++ {
+	for y := firstRow; y < endRow; y++ {
 		first := int(-1)
 		last := int(-1)
 		rowOffset := int(y) * int(width)
