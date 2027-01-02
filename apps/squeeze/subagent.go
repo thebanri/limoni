@@ -62,10 +62,6 @@ type hookInput struct {
 	Response json.RawMessage `json:"tool_response"`
 	Session  string          `json:"session_id"`
 
-	Window struct {
-		Size int `json:"context_window_size"`
-	} `json:"context_window"`
-
 	// agy's names for the same.
 	AgyEvent      string `json:"hookEventName"`
 	AgyID         string `json:"conversationId"`
@@ -94,7 +90,7 @@ func (r *racer) subEvent(name string) {
 		return
 	}
 	if in.AgentID == "" {
-		r.transcript(in.Transcript, in.Window.Size)
+		r.transcript(in.Transcript)
 	}
 	switch {
 	case in.CodexType == "agent-turn-complete":

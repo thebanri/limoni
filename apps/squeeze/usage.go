@@ -19,7 +19,6 @@ type usage struct {
 	last    int
 	written int // tokens it wrote, in all
 	context int // tokens it has read for its last answer
-	window  int // how many it can, if it said
 }
 
 // read takes in what the transcript has gained.
@@ -68,14 +67,11 @@ func (s *usage) read() {
 }
 
 // transcript tells where r's agent writes down what it uses.
-func (r *racer) transcript(path string, window int) {
+func (r *racer) transcript(path string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if path != "" && strings.HasSuffix(path, ".jsonl") && path != r.used.path {
-		r.used = usage{path: path, window: r.used.window}
-	}
-	if window > 0 {
-		r.used.window = window
+		r.used = usage{path: path}
 	}
 }
 
@@ -90,7 +86,6 @@ func (r *racer) count() {
 	s.read()
 	r.mu.Lock()
 	if r.used.path == s.path {
-		s.window = r.used.window
 		r.used = s
 	}
 	r.mu.Unlock()
@@ -102,22 +97,13 @@ func (r *racer) usage() usage {
 	return r.used
 }
 
-// full is how much of its context is used, in percent, or 0 if not known.
-func (s usage) full() int {
-	if s.window == 0 {
-		return 0
-	}
-	return s.context * 100 / s.window
-}
-
+// It is in tokens: claude counts its own percentage of where it compacts
+// (370k of a window of a million, in 2.1.358), which it does not tell hooks.
 func (s usage) String() string {
 	if s.context == 0 {
 		return ""
 	}
 	text := "context " + thousands(s.context)
-	if s.window > 0 {
-		text = fmt.Sprintf("context %d%%", s.full())
-	}
 	return text + " · " + thousands(s.written) + " written"
 }
 

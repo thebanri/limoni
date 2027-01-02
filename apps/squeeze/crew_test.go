@@ -124,6 +124,62 @@ func TestALeadGivesOutParts(t *testing.T) {
 	}
 }
 
+// What an agent that runs commands unasked is told, the user has seen, in
+// every round and both ways, until they say there is no need.
+func TestACrewIsHandedNothingUnseen(t *testing.T) {
+	s, _ := repoStage(t)
+	u := s.u
+	u.chosen[0] = 3
+	u.nextTeam(1)
+	s.typed("Write the book")
+	s.press("\r")
+	s.until("three agents", func() bool { return len(u.racers) == 3 })
+	lead, w1, w2 := u.racers[0], u.racers[1], u.racers[2]
+	s.until("the lead is up", func() bool { return lead.pastes.Load() })
+	lead.finished.Store(true)
+	lead.asked.Store(true)
+	w1.free = true
+	plan := func() {
+		u.tell(lead, "plan: claude-2 writes, claude-3 tests")
+		s.until("a plan", func() bool { return len(lead.crew.plan) == 2 })
+	}
+	turns := func(n int) {
+		s.until("the lead has the answers", func() bool { got, _ := lead.lastTurn(); return got == n })
+	}
+	plan()
+	u.openInbox()
+	s.press("y")
+	turns(2)
+	plan() // the second waits too
+	if len(lead.crew.out) != 0 || !strings.Contains(s.draw(nil), "No need to ask") {
+		t.Fatalf("the second plan does not wait:\n%s", s.draw(nil))
+	}
+	u.sel = 0
+	s.press("t")
+	turns(4)
+
+	lead.free = true
+	u.tell(lead, "plan: claude-2 writes, claude-3 tests") // trusted now
+	s.until("the answers wait", func() bool { return len(u.held) == 1 })
+	if got, _ := lead.lastTurn(); got != 5 || len(lead.inbox) != 0 {
+		t.Fatalf("turn %d, %d for the lead", got, len(lead.inbox))
+	}
+	u.held = append(u.held, message{said: "x", via: &link{from: lead, to: w2}}) // not this one's
+	u.sel = 0
+	if shot := s.draw(nil); !strings.Contains(shot, "── claude-2") || !strings.Contains(shot, "Hand it over") {
+		t.Errorf("the inbox does not show it:\n%s", shot)
+	}
+	u.closeRacer(w1) // the one it was held for: the other's answer is in it too
+	if u.heldFor(lead) == nil {
+		t.Fatal("the answers went with one of the agents")
+	}
+	s.press("t")
+	turns(6)
+	if len(u.held) != 1 || u.held[0].said != "x" {
+		t.Errorf("held: %+v", u.held)
+	}
+}
+
 // A check that fails goes back to the agent as often as the settings say,
 // and not at all when nothing was changed.
 func TestAFailedCheckGoesBack(t *testing.T) {
@@ -327,9 +383,9 @@ func TestUsage(t *testing.T) {
 	if err := os.WriteFile(path, []byte(line("a", "10")+line("a", "50")+line("b", "500")[:40]), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s := usage{path: path, window: 2000}
+	s := usage{path: path}
 	s.read()
-	if s.written != 50 || s.context != 1152 || s.full() != 57 {
+	if s.written != 50 || s.context != 1152 {
 		t.Errorf("%+v", s)
 	}
 	if err := os.WriteFile(path, []byte(line("a", "10")+line("a", "50")+line("b", "500")), 0o644); err != nil {

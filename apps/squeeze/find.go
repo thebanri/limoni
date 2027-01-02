@@ -77,7 +77,8 @@ func (u *ui) finds(now time.Time) []found {
 		can = append(can, act("Close "+u.racers[u.sel].name, "it stops; its conversation stays", "", func() { u.ask("close") }))
 	}
 	if u.sp != nil {
-		can = append(can, act("Workspaces", "all of them, and new ones", "F5", u.openSpaces))
+		can = append(can, act("Workspaces", "all of them, and new ones", "F5", u.openSpaces),
+			act("New workspace", "in any folder", "", func() { u.openSpaces(); u.askSpace() }))
 	}
 	can = append(can, act("Chats", "every old conversation", "F6", u.openChats),
 		act("Settings", "checks, plans, worktrees, notifications, the background", "F1", u.openSettings), act("Keys", "every one of them", "?", u.openKeys),

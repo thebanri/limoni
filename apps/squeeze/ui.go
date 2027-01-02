@@ -141,10 +141,14 @@ type ui struct {
 	due   []func() // what goroutines have left for the draw loop (later)
 
 	// starting a job
-	teamAt int   // which of teams
-	first  int   // which of the agents picked comes first
-	crewUp *team // the one to start with the first frame
-	split  bool  // two agents side by side
+	teamAt int            // which of teams
+	first  int            // which of the agents picked comes first
+	crewUp *team          // the one to start with the first frame
+	split  bool           // two agents side by side
+	at     point          // the cell the mouse is on
+	lit    int            // the row of the places it is on, or -1
+	glow   [menuH]float64 // how far each of them is lit
+	glowAt time.Time
 	second *racer
 	panes  [2]limoni.Rect // where they were drawn
 	paneR  [2]*racer
@@ -297,7 +301,7 @@ func (u *ui) key(k limoni.KeyEvent) {
 		u.copyWant(r, r.nextWant(), false)
 		return
 	}
-	if u.confirm == "" && len(u.racers) > 0 && (u.mode == raceMode || u.mode == inboxMode || u.mode == boardMode && u.entry == nil) {
+	if u.confirm == "" && len(u.racers) > 0 && (u.mode == raceMode || u.mode == compareMode || u.mode == inboxMode || u.mode == boardMode && u.entry == nil) {
 		for _, b := range u.screenKeys() {
 			if k.Type == b.fkey && plain {
 				b.act()
@@ -967,10 +971,14 @@ func (u *ui) raceKey(k limoni.KeyEvent, plain bool) {
 	case plain && k.Ch == 't' && len(u.racers) > 0 && u.check != "":
 		u.runCheck(u.racers[u.sel], true)
 	case plain && k.Ch == 's' && len(u.racers) > 1:
-		if u.split = !u.split; u.split && !u.splits() {
-			u.split = false
-			u.say("Two side by side need a wider window.")
-		}
+		u.toggleSplit()
+	case plain && k.Ch == 'm' && len(u.racers) > 0 && u.racers[u.sel].job >= 0:
+		u.compare()
+		u.askMerge()
+	case plain && k.Ch == 'l' && len(u.racers) > 1:
+		u.linkFrom()
+	case plain && k.Ch >= '1' && k.Ch <= '5' && len(u.racers) > 0:
+		u.pickTab(int(k.Ch - '0'))
 	case plain && k.Ch == 'q':
 		u.askQuit()
 	}
@@ -1008,7 +1016,12 @@ func (u *ui) drawRace(f *limoni.Frame) {
 			box.Width -= half.Width
 		}
 		u.panes[0] = box
-		inner := u.frameIn(f, box, r, "", note, u.attached)
+		var inner limoni.Rect
+		if u.splits() { // each needs its name
+			inner = u.frameIn(f, box, r, "", note, u.attached)
+		} else {
+			inner = u.frameFor(f, r, "", note, u.attached)
+		}
 		f.RenderWidget(pane{r: r, cursor: u.attached, sel: &u.marked}, inner)
 		if !r.shown.Load() && r.ended.Load() == 0 && now.Sub(r.started) > time.Second {
 			text := r.name + " is starting…"
@@ -1023,12 +1036,11 @@ func (u *ui) drawRace(f *limoni.Frame) {
 		u.footer(f, "A subagent of "+u.viewR.name+" · the wheel or PgUp/PgDn scrolls · Esc goes back")
 	case len(u.racers) > 0 && u.racers[u.sel].scroll > 0:
 		u.footer(f, fmt.Sprintf("%d lines up · the wheel scrolls back down, a key goes back to the bottom", u.racers[u.sel].scroll))
-	case u.attached:
-		u.footer(f, "Typing into "+u.racers[u.sel].name+", letters too · F12, Ctrl+] or a click on the list stops")
-	case u.root == "":
-		u.footer(f, "↑↓ pick · Enter types into it · b board · x close · q quit"+u.spaceHelp())
+	case len(u.racers) > 0:
+		how, bs := u.nextSteps(u.racers[u.sel], now)
+		u.drawStrip(f, how, bs)
 	default:
-		u.footer(f, "↑↓ pick · Enter types into it · n new job"+u.checkHelp()+" · s two at once · x close · q quit · ? keys"+u.spaceHelp())
+		u.footer(f, "n new job · o old chats · q quit"+u.spaceHelp())
 	}
 	if !u.viewing() {
 		u.drawBar(f)
@@ -1062,13 +1074,17 @@ func shownSubs(subs []subagent) (idx []int, more int) {
 // subagents its agent started under it.
 func (u *ui) drawCards(f *limoni.Frame, now time.Time) {
 	a := f.Area()
-	bottom := int(a.Y + a.Height - 1)
+	bottom, end := int(a.Y+a.Height-1), a.Height-2
+	if u.menued(f) {
+		bottom, end = int(a.Y+a.Height-menuH), a.Height-1
+		u.drawMenu(f)
+	}
 	subs := make([][]subagent, len(u.racers))
 	heights := make([]int, len(u.racers))
 	for i, r := range u.racers {
 		subs[i] = r.subagents()
 		idx, more := shownSubs(subs[i])
-		heights[i] = cardH + len(idx) + min(more, 1)
+		heights[i] = r.cardRows(u) + len(idx) + min(more, 1) + 1
 	}
 	// From cardTop, which follows the selection.
 	u.cardTop = min(u.cardTop, u.sel)
@@ -1087,8 +1103,8 @@ func (u *ui) drawCards(f *limoni.Frame, now time.Time) {
 	for i := u.cardTop; i < len(u.racers) && y+cardH <= bottom; i++ {
 		r := u.racers[i]
 		u.drawRacer(f, r, i, a.X, uint16(y), now)
-		u.hits = append(u.hits, hit{y, y + cardH, i, -1})
-		y += cardH
+		u.hits = append(u.hits, hit{y, y + r.cardRows(u), i, -1})
+		y += r.cardRows(u)
 		idx, more := shownSubs(subs[i])
 		for _, j := range idx {
 			if y >= bottom {
@@ -1099,9 +1115,10 @@ func (u *ui) drawCards(f *limoni.Frame, now time.Time) {
 			y++
 		}
 		if more > 0 && y < bottom {
-			f.RenderWidget(&limoni.Paragraph{Text: fmt.Sprintf("   ↳ %d more", more), Style: dim}, limoni.NewRect(a.X, uint16(y), sidebar-1, 1))
+			f.RenderWidget(&limoni.Paragraph{Text: fmt.Sprintf("    %d more", more), Style: dim}, limoni.NewRect(a.X, uint16(y), sidebar-1, 1))
 			y++
 		}
+		y++ // the gap to the next
 		shown++
 	}
 	if u.cardTop > 0 || u.cardTop+shown < len(u.racers) {
@@ -1118,12 +1135,12 @@ func (u *ui) drawCards(f *limoni.Frame, now time.Time) {
 		u.buttons = append(u.buttons, button{x: int(a.X), y: y, w: sidebar, h: 2, act: act})
 		y += 2
 	}
-	if u.mode == raceMode && y < bottom && u.cardTop == 0 && shown == len(u.racers) {
+	if u.mode == raceMode && !u.menued(f) && y < bottom && u.cardTop == 0 && shown == len(u.racers) {
 		drawSpans(f, a.X+2, uint16(bottom-1), sidebar-3, limoni.Style{}, []span{{"F1", yellow.Merge(bold)}, {" Settings", limoni.Style{}}, {"  ? Keys", soft}})
 		u.buttons = append(u.buttons, button{x: int(a.X) + 12, y: bottom - 1, w: sidebar - 12, act: u.openKeys},
 			button{x: int(a.X), y: bottom - 1, w: 12, act: u.openSettings})
 	}
-	f.RenderWidget(ground{logBg}, limoni.NewRect(a.X, a.Y+1, sidebar, a.Height-2))
+	f.RenderWidget(ground{logBg}, limoni.NewRect(a.X, a.Y+1, sidebar, end))
 }
 
 // drawSubRow draws a subagent's row under its racer's card: what it is,
@@ -1134,9 +1151,7 @@ func (u *ui) drawSubRow(f *limoni.Frame, s *subagent, on bool, x, y uint16, now 
 		mark, ms, end = "✓", dim, s.end
 	}
 	text := s.desc
-	if s.kind != "" && text != "" {
-		text = s.kind + ": " + text
-	} else if text == "" {
+	if text == "" {
 		text = s.kind
 	}
 	t := clock(end.Sub(s.start).Round(time.Second))
@@ -1145,11 +1160,11 @@ func (u *ui) drawSubRow(f *limoni.Frame, s *subagent, on bool, x, y uint16, now 
 		style = picked
 	}
 	f.RenderWidget(&limoni.Paragraph{Text: strings.Repeat(" ", sidebar), Style: style}, limoni.NewRect(x, y, sidebar, 1))
-	f.RenderWidget(&limoni.Paragraph{Text: " ↳", Style: dim.Merge(style)}, limoni.NewRect(x, y, 2, 1))
-	f.RenderWidget(&limoni.Paragraph{Text: mark, Style: ms.Merge(style)}, limoni.NewRect(x+3, y, 1, 1))
+	f.RenderWidget(&limoni.Paragraph{Text: "  └", Style: dim.Merge(style)}, limoni.NewRect(x, y, 3, 1))
+	f.RenderWidget(&limoni.Paragraph{Text: mark, Style: ms.Merge(style)}, limoni.NewRect(x+4, y, 1, 1))
 	tw := uint16(len(t))
-	label, _ := cell.Truncate(text, int(sidebar-8-tw))
-	f.RenderWidget(&limoni.Paragraph{Text: label, Style: style}, limoni.NewRect(x+5, y, sidebar-8-tw, 1))
+	label := cutTo(text, int(sidebar-9-tw))
+	f.RenderWidget(&limoni.Paragraph{Text: label, Style: style}, limoni.NewRect(x+6, y, sidebar-9-tw, 1))
 	f.RenderWidget(&limoni.Paragraph{Text: t, Style: dim.Merge(style)}, limoni.NewRect(x+sidebar-2-tw, y, tw, 1))
 }
 
@@ -1176,7 +1191,7 @@ func (u *ui) drawSubagent(f *limoni.Frame) {
 	if !s.running() {
 		note = " ✓ finished in " + clock(s.end.Sub(s.start).Round(time.Second)) + " "
 	}
-	inner := u.frameFor(f, u.viewR, " › "+kind, note, false)
+	inner := u.frameFor(f, u.viewR, strings.TrimSuffix(kind+": "+s.desc, ": "), note, false)
 	w := int(inner.Width)
 	var rows []row
 	add := func(text string, st limoni.Style) {
@@ -1224,6 +1239,15 @@ func drawRows(f *limoni.Frame, rows []row, area limoni.Rect, off *int) {
 
 // drawRacer draws a racer's card: its name in its agent's colour and its
 // clock, what it is doing or wants, what it has changed, and the check.
+// cardRows is the rows of r's card: a fourth names its job, if there are
+// several.
+func (r *racer) cardRows(u *ui) int {
+	if len(u.jobs) > 1 && r.job >= 0 {
+		return cardH
+	}
+	return cardH - 1
+}
+
 func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.Time) {
 	st, mark := limoni.Style{}, " "
 	if i == u.sel {
@@ -1236,10 +1260,7 @@ func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.T
 	c := limoni.Style{Fg: tone(r.color)}
 	t := clock(r.elapsed(now).Round(time.Second))
 	tw := uint16(len(t))
-	for row := range uint16(cardH) {
-		if row == cardH-1 && job == "" { // the gap to the next
-			break
-		}
+	for row := range uint16(r.cardRows(u)) {
 		f.RenderWidget(&limoni.Paragraph{Text: strings.Repeat(" ", sidebar), Style: st}, limoni.NewRect(x, y+row, sidebar, 1))
 		drawSpans(f, x, y+row, 1, st, []span{{mark, c}})
 	}
@@ -1264,6 +1285,8 @@ func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.T
 		state = "● getting its folder ready"
 	case u.benched(r, now):
 		state, ss = "◌ waits for its part", soft
+	case u.bin(r, now) == 1 && r.turned():
+		state, ss = "✓ finished", green
 	case r.state(now) == waiting:
 		state, ss = "◐ waiting for you", yellow
 	}
@@ -1274,7 +1297,7 @@ func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.T
 		return
 	}
 	files, added, removed := r.changes()
-	drawSpans(f, x+2, y+2, sidebar-6, st, []span{{fmt.Sprintf("+%d ", added), green}, {fmt.Sprintf("−%d", removed), red}, {fmt.Sprintf(" · %d files", len(files)), soft}})
+	drawSpans(f, x+2, y+2, sidebar-6, st, []span{{fmt.Sprintf("+%d ", added), green}, {fmt.Sprintf("−%d", removed), red}, {fmt.Sprintf(" · %d file%s", len(files), map[bool]string{false: "s"}[len(files) == 1]), soft}})
 	if mark, ms := checkMark(&r.chk); mark != "" {
 		drawSpans(f, x+sidebar-3, y+2, 1, st, []span{{mark, ms}})
 	}
@@ -1283,12 +1306,17 @@ func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.T
 // ink is the text colour on a coloured title (theme.go).
 var ink limoni.Color
 
-// frameFor draws what goes round the right-hand side: a row with r's name,
-// what is shown of it, and note at its right; while the user types into the
+// frameFor draws what goes round the right-hand side: a row with r's tabs,
+// what is shown, and note at its right; while the user types into the
 // agent, a line in its colour down the side. It returns the area inside.
 func (u *ui) frameFor(f *limoni.Frame, r *racer, what, note string, typing bool) limoni.Rect {
 	a := f.Area()
-	return u.frameIn(f, limoni.NewRect(a.X+sidebar, a.Y+1, a.Width-sidebar, a.Height-2), r, what, note, typing)
+	box := limoni.NewRect(a.X+sidebar, a.Y+1, a.Width-sidebar, a.Height-2)
+	if what == "" {
+		what = r.label()
+	}
+	u.drawTabs(f, r, box.X, box.Y, box.Width, what, note, typing)
+	return u.inFrame(f, box, r, typing)
 }
 
 func (u *ui) frameIn(f *limoni.Frame, box limoni.Rect, r *racer, what, note string, typing bool) limoni.Rect {
@@ -1308,8 +1336,15 @@ func (u *ui) frameIn(f *limoni.Frame, box limoni.Rect, r *racer, what, note stri
 		}
 		f.RenderWidget(&limoni.Paragraph{Text: note, Style: st}, limoni.NewRect(box.X+box.Width-1-nw, box.Y, nw, 1))
 	}
+	return u.inFrame(f, box, r, typing)
+}
+
+// inFrame is the room in box under its title, with a line down the side while
+// the user types.
+func (u *ui) inFrame(f *limoni.Frame, box limoni.Rect, r *racer, typing bool) limoni.Rect {
+	c := tone(r.color)
 	if typing {
-		for y := range box.Height {
+		for y := uint16(1); y < box.Height; y++ {
 			f.RenderWidget(&limoni.Paragraph{Text: "▎", Style: limoni.Style{Fg: c}}, limoni.NewRect(box.X, box.Y+y, 1, 1))
 		}
 	}
@@ -1330,11 +1365,10 @@ func checkMark(c *check) (string, limoni.Style) {
 	return "", limoni.Style{}
 }
 
-func (u *ui) checkHelp() string {
-	if u.check == "" {
-		return ""
-	}
-	return " · t check now"
+// turned reports whether r has answered anything since it was opened.
+func (r *racer) turned() bool {
+	n, _ := r.lastTurn()
+	return n > 0
 }
 
 // stopped acts when an agent stops working: it tells the user, once, if
@@ -1424,6 +1458,8 @@ func (u *ui) compareKey(k limoni.KeyEvent, plain bool) {
 		u.toRace()
 	case k.Type == limoni.KeySpace && len(u.files) > 0 && !u.output:
 		u.mark(u.racers[u.sel], u.files[min(u.fileSel, len(u.files)-1)].Path)
+	case plain && k.Ch >= '1' && k.Ch <= '5':
+		u.pickTab(int(k.Ch - '0'))
 	case plain && k.Ch == 'v':
 		u.nextBeside()
 	case plain && k.Ch == 'n' && len(u.files) > 0:
@@ -1472,7 +1508,7 @@ func (u *ui) drawCompare(f *limoni.Frame) {
 	u.drawCards(f, now)
 	r := u.racers[u.sel]
 	u.files, _, _ = r.changes()
-	inner := u.frameFor(f, r, " · changes", "", false)
+	inner := u.frameFor(f, r, "", "", false)
 	x, w := inner.X+1, inner.Width-1
 	y := inner.Y
 	bottom := inner.Y + inner.Height
@@ -1481,14 +1517,14 @@ func (u *ui) drawCompare(f *limoni.Frame) {
 		y += 2
 		if u.output {
 			u.drawOutput(f, r, limoni.NewRect(x, y, w, bottom-y))
-			u.footer(f, "←→ agent · PgUp/PgDn scroll · o diff · t check again · m merge this one · Esc back · ? keys")
+			u.drawStrip(f, []span{{"PgUp/PgDn scroll", soft}}, u.compareSteps(r))
 			return
 		}
 	}
 	u.listN = 0
 	if len(u.files) == 0 {
 		f.RenderWidget(&limoni.Paragraph{Text: r.name + " has not changed anything yet.", Style: dim}, limoni.NewRect(x, y, w, 1))
-		u.footer(f, "←→ agent · Esc back")
+		u.drawStrip(f, []span{{"←→ agent", soft}}, u.compareSteps(r))
 		return
 	}
 	u.fileSel = min(u.fileSel, len(u.files)-1)
@@ -1518,15 +1554,11 @@ func (u *ui) drawCompare(f *limoni.Frame) {
 	fc := u.files[u.fileSel]
 	if fc.Added < 0 {
 		f.RenderWidget(&limoni.Paragraph{Text: fc.Path + " is a binary file: its contents are not shown.", Style: dim}, limoni.NewRect(x, y, w, 1))
-		u.footer(f, "←→ agent · ↑↓ file · m merge this one · Esc back")
+		u.drawStrip(f, []span{{"←→ agent  ↑↓ file", soft}}, u.compareSteps(r))
 		return
 	}
 	u.drawDiffs(f, r, fc, limoni.NewRect(x, y, w, bottom-y))
-	help := "←→ agent · ↑↓ file · Space marks it · m merge · v beside another · n note · g commit · p pull request · r update · ? keys"
-	if u.check != "" {
-		help = "o check output · " + help
-	}
-	u.footer(f, help)
+	u.drawStrip(f, []span{{"←→ agent  ↑↓ file", soft}}, u.compareSteps(r))
 }
 
 // drawCheckLine says how the selected racer did on the check.
@@ -1565,6 +1597,7 @@ func (u *ui) drawOutput(f *limoni.Frame, r *racer, area limoni.Rect) {
 // the wheel scrolls the diff or the check's output.
 func (u *ui) mouse(m driver.MouseEvent) {
 	x, y := int(m.X), int(m.Y)
+	u.at = point{x, y}
 	click := m.Button == driver.MouseLeft && !m.Drag
 	for _, b := range u.buttons {
 		if click && y >= b.y && y < b.y+max(b.h, 1) && x >= b.x && x < b.x+b.w {
@@ -1753,6 +1786,9 @@ func (u *ui) header(f *limoni.Frame) {
 	keys := u.screenKeys()
 	var left int
 	switch {
+	case u.menued(f): // the rest is in the sidebar, and what it is about over its screen
+		u.buttonRow(f, a.Y, btn{"F4", "Search or do anything", u.openFind})
+		return
 	case u.mode == spacesMode:
 		left = u.buttonRow(f, a.Y, btn{"Esc", "Back", u.spacesBack}, quit)
 	case u.mode == compareMode:
@@ -1912,6 +1948,7 @@ func (u *ui) footer(f *limoni.Frame, help string) {
 		text, style = u.status, yellow
 	}
 	y := a.Y + a.Height - 1
+	f.RenderWidget(sheet{groundBg}, limoni.NewRect(a.X, y, a.Width, 1))
 	f.RenderWidget(&limoni.Paragraph{ID: "status", Text: " " + text, Style: style}, limoni.NewRect(a.X, y, a.Width, 1))
 }
 

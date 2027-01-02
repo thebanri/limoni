@@ -135,9 +135,9 @@ func TestLongTaskBinaryFileAndWrap(t *testing.T) {
 	term := testkit.NewTerminal(100, 30)
 	term.Draw(func(f *limoni.Frame) { u.frame(f, nil) })
 	screen := term.Snapshot()
-	top := strings.Split(screen, "\n")[0]
-	if !strings.Contains(top, "…  m Merge   Esc Back   q Quit") {
-		t.Errorf("header: %q", top)
+	rows := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	if !strings.Contains(rows[1], "Changes 1") || !strings.Contains(rows[1], "…") || !strings.Contains(rows[29], "m Merge all") {
+		t.Errorf("tabs: %q\nstrip: %q", rows[1], rows[29])
 	}
 	if strings.Contains(screen, "GARB") || !strings.Contains(screen, "a.pyc is a binary file") {
 		t.Errorf("the binary file's diff:\n%s", screen)

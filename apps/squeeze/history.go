@@ -82,19 +82,6 @@ func spaceName(text string) string {
 	return name
 }
 
-// askSpace asks for the name of a new workspace in the folder of the one
-// shown.
-func (u *ui) askSpace() {
-	u.entry = &entry{title: "New workspace in " + tilde(u.dir, u.home), hint: "Its name", input: widgets.NewTextAreaState(),
-		done: func(name string) {
-			if err := u.sp.fresh(u.dir, spaceName(name)); err != nil {
-				u.say(err.Error())
-				return
-			}
-			u.spacesBack()
-		}}
-}
-
 // askName asks for another name for the workspace picked.
 func (u *ui) askName() {
 	rows, _ := u.spaceRows()
@@ -326,6 +313,11 @@ func (u *ui) drawSpaces(f *limoni.Frame) {
 		f.RenderWidget(&limoni.Paragraph{Text: u.entry.title, Style: bold}, limoni.NewRect(x, box.Y+1, w, 1))
 		f.RenderWidget(&widgets.TextArea{ID: "entry", State: u.entry.input, Focused: u.confirm == "", Placeholder: u.entry.hint},
 			limoni.NewRect(x, box.Y+3, w, 1))
+		if u.entry.list != nil {
+			u.drawList(f, limoni.NewRect(x, box.Y+5, w, box.Height-min(box.Height, 6)))
+			u.footer(f, "↑↓ pick · Enter takes it · Tab goes into it · Esc cancels")
+			return
+		}
 		u.footer(f, "Enter takes it · Esc cancels")
 		return
 	}
@@ -372,7 +364,7 @@ func (u *ui) drawSpaces(f *limoni.Frame) {
 		u.keyButton(f, bx, bottom, b, nil)
 		bx += keyButtonWidth(b) + 3
 	}
-	u.footer(f, fmt.Sprintf("%d workspaces · ↑↓ pick · Enter opens one with its agents · n a new one, with a name · Esc back", len(rows)))
+	u.footer(f, fmt.Sprintf("%d workspaces · ↑↓ pick · Enter opens one with its agents · n a new one, in any folder · Esc back", len(rows)))
 }
 
 // drawSpace says what is in a workspace: each agent with what it was on, and
