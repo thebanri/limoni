@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"os/exec"
@@ -34,6 +35,9 @@ type check struct {
 	tree    [32]byte // what the worktree held at that run
 	cancel  context.CancelFunc
 	stopped bool
+	runs    int  // how many have finished
+	clean   bool // nothing was changed at the last
+	low     bool // others have the processor first
 }
 
 // run runs cmd with sh in dir, unless the worktree is as it was at the last
@@ -45,6 +49,7 @@ func (c *check) run(cmd, dir, base string, force bool, wake func()) {
 		return
 	}
 	c.running = true
+	low := c.low
 	c.mu.Unlock()
 	go func() {
 		tree := treeHash(dir, base)
@@ -66,13 +71,24 @@ func (c *check) run(cmd, dir, base string, force bool, wake func()) {
 		sh.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		sh.Cancel = func() error { return syscall.Kill(-sh.Process.Pid, syscall.SIGKILL) }
 		start := time.Now()
-		out, err := sh.CombinedOutput()
+		var buf bytes.Buffer
+		sh.Stdout, sh.Stderr = &buf, &buf
+		err := sh.Start()
+		if err == nil {
+			if low {
+				_ = syscall.Setpriority(syscall.PRIO_PGRP, sh.Process.Pid, 10)
+			}
+			err = sh.Wait()
+		}
+		out := buf.Bytes()
 
 		c.mu.Lock()
 		c.running = false
 		c.output = out[max(len(out)-checkOutputMax, 0):]
 		c.took = time.Since(start)
 		c.tree = tree
+		c.runs++
+		c.clean = tree == sha256.Sum256(nil)
 		c.state = passed
 		if err != nil {
 			c.state = failed

@@ -22,6 +22,9 @@ type saved struct {
 	Jobs  []string    `json:"jobs,omitempty"`
 	Nodes []savedNode `json:"nodes,omitempty"`
 	Links []savedLink `json:"links,omitempty"`
+
+	Held   []savedMessage `json:"held,omitempty"`
+	Handed []savedHanded  `json:"handed,omitempty"`
 }
 
 type savedNode struct {
@@ -43,6 +46,27 @@ type savedLink struct {
 	To      int    `json:"to"`
 	Say     string `json:"say,omitempty"`
 	Trusted bool   `json:"trusted,omitempty"`
+	Files   bool   `json:"files,omitempty"`
+	Passing bool   `json:"passing,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+}
+
+// savedMessage is a message that waits for the user's word; its link by its
+// place in Links.
+type savedMessage struct {
+	Link int    `json:"link"`
+	Text string `json:"text"`
+	Said string `json:"said"`
+	Goal string `json:"goal,omitempty"`
+	Hops int    `json:"hops"`
+}
+
+// savedHanded is a line of the list of hand-overs.
+type savedHanded struct {
+	At   time.Time `json:"at"`
+	From int       `json:"from"`
+	To   int       `json:"to"`
+	Text string    `json:"text"`
 }
 
 // stateDir is where squeeze remembers the workspaces.
@@ -113,7 +137,17 @@ func (u *ui) snapshot() saved {
 			Base: u.baseOf(r), Task: r.task, Job: r.job, X: r.x, Y: r.y})
 	}
 	for _, l := range u.links {
-		s.Links = append(s.Links, savedLink{From: slices.Index(u.racers, l.from), To: slices.Index(u.racers, l.to), Say: l.say, Trusted: l.trusted})
+		s.Links = append(s.Links, savedLink{From: slices.Index(u.racers, l.from), To: slices.Index(u.racers, l.to), Say: l.say, Trusted: l.trusted, Files: l.files, Passing: l.passing, Kind: l.kind})
+	}
+	for _, m := range u.held {
+		if i := slices.Index(u.links, m.via); i >= 0 {
+			s.Held = append(s.Held, savedMessage{i, m.text, m.said, m.goal, m.hops})
+		}
+	}
+	for _, h := range u.handed {
+		if from, to := slices.Index(u.racers, h.from), slices.Index(u.racers, h.to); from >= 0 && to >= 0 {
+			s.Handed = append(s.Handed, savedHanded{h.at, from, to, h.text})
+		}
 	}
 	return s
 }
@@ -186,11 +220,28 @@ func (u *ui) resume() {
 			lost = append(lost, n.Name)
 		}
 	}
-	for _, l := range kept.Links {
-		if l.From < 0 || l.To < 0 || l.From >= len(byNode) || l.To >= len(byNode) || byNode[l.From] == nil || byNode[l.To] == nil {
+	u.linkUp(kept.Links, byNode)
+	node := func(i int) *racer {
+		if i < 0 || i >= len(byNode) {
+			return nil
+		}
+		return byNode[i]
+	}
+	for _, m := range kept.Held {
+		if m.Link < 0 || m.Link >= len(kept.Links) {
 			continue
 		}
-		u.links = append(u.links, &link{from: byNode[l.From], to: byNode[l.To], say: l.Say, trusted: l.Trusted})
+		k := kept.Links[m.Link]
+		if from, to := node(k.From), node(k.To); from != nil && to != nil {
+			if l := u.linkOf(from, to, k.Kind); l != nil {
+				u.held = append(u.held, message{text: m.Text, said: m.Said, goal: m.Goal, hops: m.Hops, via: l})
+			}
+		}
+	}
+	for _, h := range kept.Handed {
+		if from, to := node(h.From), node(h.To); from != nil && to != nil {
+			u.handed = append(u.handed, handed{h.At, from, to, h.Text})
+		}
 	}
 	u.sel, u.mode = 0, raceMode
 	if len(u.links) > 0 {

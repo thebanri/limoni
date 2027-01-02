@@ -172,7 +172,7 @@ func (u *ui) drawBar(f *limoni.Frame) {
 	}
 	f.RenderWidget(sheet{barStyle.Bg}, limoni.NewRect(a.X, y, a.Width, 1))
 	room := int(a.Width) - len(key) - 2
-	drawSpans(f, a.X, y, uint16(max(room, 0)), barStyle, []span{{" " + r.name, limoni.Style{Fg: limoni.Hex(r.color), Modifier: limoni.ModifierBold}},
+	drawSpans(f, a.X, y, uint16(max(room, 0)), barStyle, []span{{" " + r.name, limoni.Style{Fg: tone(r.color), Modifier: limoni.ModifierBold}},
 		{label, dim}, {"$ ", yellow}, {oneLine(w.cmd), bold}})
 	f.RenderWidget(&limoni.Paragraph{Text: key, Style: yellow.Merge(barStyle)}, limoni.NewRect(a.X+a.Width-uint16(len(key)), y, uint16(len(key)), 1))
 	u.buttons = append(u.buttons, button{x: int(a.X), y: int(y), w: int(a.Width), act: func() { u.copyWant(r, r.nextWant(), false) }})
@@ -189,12 +189,24 @@ func (u *ui) bin(r *racer, now time.Time) int {
 	switch st := r.state(now); {
 	case st == done:
 		return 3
+	case r.crew != nil && len(r.crew.plan) > 0:
+		return 0
 	case r.nextWant() >= 0 || u.heldFor(r) != nil || (st == waiting && !r.finished.Load() && r.ask() != ""):
+		return 0
+	case st == waiting && r.unstarted() && !u.benched(r, now):
 		return 0
 	case st == waiting:
 		return 1
 	}
 	return 2
+}
+
+// unstarted reports whether r was given a task and has not ended a turn on it
+// yet: when it waits, it is on a question of its own, as whether to trust the
+// folder, which no hook tells of.
+func (r *racer) unstarted() bool {
+	turn, _ := r.lastTurn()
+	return r.hooked.Load() && !r.reopened && !r.finished.Load() && turn == 0
 }
 
 // needy is how many agents wait for the user's word.
@@ -251,11 +263,76 @@ func (u *ui) inboxKey(k limoni.KeyEvent, plain bool) {
 		u.copyWant(r, u.inCmd, false)
 	case plain && k.Ch == 'd':
 		u.copyWant(r, u.inCmd, true)
+	case plain && k.Ch == 'y':
+		u.allow(r)
+	case plain && k.Ch == 'n':
+		u.deny(r)
+	case plain && k.Ch == 'r':
+		u.reply(r)
 	case plain && k.Ch == 'b' && u.heldFor(r) != nil:
 		u.openBoard()
 	case plain && k.Ch == 'q':
 		u.askQuit()
 	}
+}
+
+// canAllow reports whether the question r asks can be answered from here:
+// claude's, while its dialog is on its screen, where 1 is yes and Esc no.
+func (u *ui) canAllow(r *racer) bool {
+	ws := r.wanted()
+	return r.agent == "claude" && len(ws) > 0 && ws[0].asks && r.onScreen("1. Yes")
+}
+
+// allow says yes to r: to its plan, or to the command it asks to run.
+func (u *ui) allow(r *racer) {
+	switch {
+	case r.crew != nil && len(r.crew.plan) > 0:
+		u.agree(r)
+	case u.canAllow(r):
+		u.press(r, "1", " runs it.")
+	default:
+		u.say("Nothing here to say yes to. Enter opens its chat.")
+	}
+}
+
+func (u *ui) deny(r *racer) {
+	switch {
+	case r.crew != nil && len(r.crew.plan) > 0:
+		u.refuse(r)
+	case u.canAllow(r):
+		u.press(r, "\x1b", " does not run it. r tells it what to do instead.")
+		none := ""
+		r.askText.Store(&none)
+		go func() { // Claude's prompt is back, but no hook says so after a refusal
+			time.Sleep(time.Second)
+			if !r.onScreen("1. Yes") {
+				r.finished.Store(true)
+				u.wake()
+			}
+		}()
+	default:
+		u.say("Nothing here to refuse. Enter opens its chat.")
+	}
+}
+
+func (u *ui) press(r *racer, key, what string) {
+	r.answered()
+	go r.emu.SendText(key) // it may wait for the agent to read
+	u.say(r.name + what)
+}
+
+// reply asks for a line to r, without opening its chat.
+func (u *ui) reply(r *racer) {
+	if why := canLink(r); why != "" {
+		u.say("Enter opens its chat: " + why)
+		return
+	}
+	u.ask1("To "+r.name, "It gets this as soon as it has stopped", "", func(text string) {
+		if text != "" {
+			u.say(r.name + " gets it.")
+			u.tell(r, text)
+		}
+	})
 }
 
 func (u *ui) inboxMouse(m driver.MouseEvent) {
@@ -269,6 +346,9 @@ func (u *ui) inboxMouse(m driver.MouseEvent) {
 
 // tells is what an agent is at, in a few words, for the inbox's list.
 func (u *ui) tells(r *racer, now time.Time) string {
+	if r.crew != nil && len(r.crew.plan) > 0 {
+		return "its plan waits for your OK"
+	}
 	if ws := r.wanted(); len(ws) > 0 {
 		return "$ " + oneLine(ws[0].cmd)
 	}
@@ -322,7 +402,7 @@ func (u *ui) drawInbox(f *limoni.Frame) {
 		}
 		t := clock(r.elapsed(now).Round(time.Second))
 		f.RenderWidget(&limoni.Paragraph{Text: t, Style: dim.Merge(st)}, limoni.NewRect(list.X+listW-uint16(len(t))-1, y, uint16(len(t)), 1))
-		drawSpans(f, list.X+2, y, listW-uint16(len(t))-5, st, []span{{"● ", limoni.Style{Fg: limoni.Hex(r.color)}}, {r.name, bold}})
+		drawSpans(f, list.X+2, y, listW-uint16(len(t))-5, st, []span{{"● ", limoni.Style{Fg: tone(r.color)}}, {r.name, bold}})
 		what := dim
 		if b == 0 {
 			what = yellow
@@ -339,7 +419,7 @@ func (u *ui) drawInbox(f *limoni.Frame) {
 	}
 	u.drawWanted(f, limoni.NewRect(a.X+listW, a.Y+1, a.Width-listW, a.Height-2), now)
 	f.RenderWidget(ground{logBg}, list)
-	u.footer(f, "↑↓ agent · ←→ command · c copies it · Enter opens the chat · Esc back")
+	u.footer(f, "↑↓ agent · ←→ command · c copies it · r answers it · Enter opens the chat · Esc back")
 }
 
 // drawWanted says what the agent picked wants: its commands, each whole, and
@@ -356,24 +436,37 @@ func (u *ui) drawWanted(f *limoni.Frame, box limoni.Rect, now time.Time) {
 		y++
 	}
 	does := map[int]string{0: " waits for you", 1: " has finished", 2: " is working", 3: " has stopped"}[u.bin(r, now)]
+	plans := r.crew != nil && len(r.crew.plan) > 0
 	switch {
+	case plans:
+		does = " wants to give these parts out"
 	case len(ws) > 0 && ws[0].asks:
 		does = " asks to run a command"
 	case len(ws) == 1:
 		does = " gives you a command to run"
 	case len(ws) > 1:
 		does = fmt.Sprintf(" gives you %d commands to run", len(ws))
+	case u.bin(r, now) == 0 && r.unstarted() && r.ask() == "":
+		does = " waits for you on its own screen"
 	case u.bin(r, now) == 0 && r.ask() != "":
 		does = ": " + r.ask()
 	}
-	line(limoni.Style{}, span{r.name, limoni.Style{Fg: limoni.Hex(r.color), Modifier: limoni.ModifierBold}}, span{does, bold})
+	line(limoni.Style{}, span{r.name, limoni.Style{Fg: tone(r.color), Modifier: limoni.ModifierBold}}, span{does, bold})
 	about := r.label()
 	if files, plus, minus := r.changes(); len(files) > 0 {
 		about = fmt.Sprintf("+%d −%d · %d files · %s", plus, minus, len(files), about)
 	}
 	line(limoni.Style{}, span{about, dim})
 	line(limoni.Style{}, span{"in " + tilde(r.dir, u.home), dim})
+	if text := r.usage().String(); text != "" {
+		line(limoni.Style{}, span{text, dim})
+	}
 	y++
+	if plans {
+		u.drawPlan(r, line, int(w))
+		line(limoni.Style{}, span{fmt.Sprintf("From then on they work by themselves, for up to %d rounds. F1 has you asked every time.", maxRounds), dim})
+		y++
+	}
 	for i, c := range ws {
 		if c.why != "" {
 			line(limoni.Style{}, span{c.why, limoni.Style{}})
@@ -406,7 +499,7 @@ func (u *ui) drawWanted(f *limoni.Frame, box limoni.Rect, now time.Time) {
 		}
 		y++
 	}
-	if _, answer := r.lastTurn(); answer != "" && (len(ws) == 0 || !ws[0].asks) {
+	if _, answer := r.lastTurn(); answer != "" && !plans && (len(ws) == 0 || !ws[0].asks) {
 		line(limoni.Style{}, span{"What it said", bold})
 		for _, text := range wrap(answer, int(w)) {
 			line(limoni.Style{}, span{text, limoni.Style{}})
@@ -418,6 +511,13 @@ func (u *ui) drawWanted(f *limoni.Frame, box limoni.Rect, now time.Time) {
 	}
 	if u.heldFor(r) != nil {
 		bs = append(bs, btn{"b", "Board", u.openBoard})
+	}
+	bs = append(bs, btn{"r", "Answer", func() { u.reply(r) }})
+	switch {
+	case plans:
+		bs = append([]btn{{"y", "Give them out", func() { u.allow(r) }}, {"n", "Another plan", func() { u.deny(r) }}}, bs...)
+	case u.canAllow(r):
+		bs = append([]btn{{"y", "Allow", func() { u.allow(r) }}, {"n", "Refuse", func() { u.deny(r) }}}, bs...)
 	}
 	u.flowButtons(f, limoni.NewRect(x, bottom+1, w, 1), bs)
 }

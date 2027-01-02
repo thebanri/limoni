@@ -15,7 +15,8 @@ func TestRacersShareNotes(t *testing.T) {
 	root, base := newRepo(t)
 	u := newUI(root, base, "task", nil)
 	u.notify, u.wake = func(string, string) {}, func() {}
-	u.notes, u.raceID, u.paneW, u.paneH = true, "t", 40, 10
+	u.raceID, u.paneW, u.paneH = "t", 40, 10
+	u.notes.Store(true)
 	u.jobs = []string{"find the leak", "other job"}
 	if err := excludeSqueeze(root); err != nil {
 		t.Fatal(err)
@@ -25,7 +26,7 @@ func TestRacersShareNotes(t *testing.T) {
 		return []string{"-c", `printf %s "$1" > "$2"; read line`, "sh", p, filepath.Join(told, "prompt")}
 	}}
 	for name, job := range map[string]int{"claude": 0, "agy": 0, "codex": 1} {
-		if u.launch(agent, name, job) < 0 {
+		if u.launch(agent, name, job, u.jobs[job]) < 0 {
 			t.Fatalf("%s: %s", name, u.status)
 		}
 	}
@@ -69,7 +70,10 @@ func TestRacersShareNotes(t *testing.T) {
 			t.Errorf("%s's notes show as changes: %+v", r.name, files)
 		}
 	}
-	if err := merge(root, agy.dir, agy.branch, "agy"); err != nil {
+	if err := os.WriteFile(filepath.Join(agy.dir, "fix.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := merge(root, agy.dir, agy.branch, "agy", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, notesDir)); !os.IsNotExist(err) {

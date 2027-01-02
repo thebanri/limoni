@@ -11,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
+	"github.com/thebanri/limoni"
 )
 
 // quiet is the fallback for agents that never signal (see signal.go): this
@@ -58,6 +59,7 @@ type racer struct {
 	drew        bool        // scan saw a printed character; only that counts as activity
 	shown       atomic.Bool // it has printed something since it started
 	stopping    atomic.Bool // stop was called
+	setup       atomic.Bool // the project's setup command still runs in its pane
 	hooked      atomic.Bool // its agent's Hooked; for codex and gemini, once they have said how they are
 	geminiSince time.Time   // when gemini's title first said it works, this turn; read loop only
 	csi         []byte
@@ -69,24 +71,34 @@ type racer struct {
 	turn   int          // how many turns it has ended (flow.go)
 	answer string       // the last one's answer
 	wants  []want       // commands it wants run (inbox.go)
+	used   usage        // tokens (usage.go)
 	sess   string       // its conversation's id, once its hooks gave it
 	title  string       // the conversation's, if the agent told it
 
 	// Working with the others (flow.go); the UI's but for the atomics.
-	finished atomic.Bool // its hooks said its turn ended, and no new one began
-	pastes   atomic.Bool // it turned bracketed paste on
-	took     atomic.Bool // it began to work since submit
-	passed   int         // the last turn whose answer was handed over
-	hops     int         // hand-overs between the user's words and its current turn
-	goal     string      // the job it was given on the board or handed
-	inbox    []message   // typed into it as soon as it is ready
-	sent     time.Time   // when submit last typed, until it began to work
-	draft    int         // characters the user typed into it and has not sent
-	base     string      // the commit its changes are counted from; "" for the UI's
-	reopened bool        // it was opened again on an earlier conversation
-	copied   int         // the one of its wants to copy next; under mu, as they are
-	x, y     int         // where it stands on the board, in cells
-	placed   bool        // x and y are set
+	finished  atomic.Bool // its hooks said its turn ended, and no new one began
+	pastes    atomic.Bool // it turned bracketed paste on
+	took      atomic.Bool // it began to work since submit
+	passed    int         // the last turn whose answer was handed over
+	stoppedAt int         // the last turn stopped has seen the end of
+	fixes     int         // failed checks sent back to it since the user's own words
+	fixRun    int         // the check's run sent back last
+	crew      *crew       // what it has given out, if it leads
+	overSaid  bool        // the user knows that it is past the limit
+	port      int         // its PORT, or 0
+	stale     atomic.Bool // its files were changed by squeeze: watch looks again
+	seenOut   int64       // lastOut when watch last asked git; its own
+	seenAt    time.Time
+	hops      int       // hand-overs between the user's words and its current turn
+	goal      string    // the job it was given on the board or handed
+	inbox     []message // typed into it as soon as it is ready
+	sent      time.Time // when submit last typed, until it began to work
+	draft     int       // characters the user typed into it and has not sent
+	base      string    // the commit its changes are counted from; "" for the UI's
+	reopened  bool      // it was opened again on an earlier conversation
+	copied    int       // the one of its wants to copy next; under mu, as they are
+	x, y      int       // where it stands on the board, in cells
+	placed    bool      // x and y are set
 
 	chk check // the -check command's runs in its worktree
 
@@ -105,6 +117,9 @@ func startRacer(def agentDef, name, prompt, dir, branch, subsDir string, w, h in
 	r.since = r.started
 	r.agent, r.color, r.free, r.reopened = def.Name, def.Color, def.Free, def.Reopened
 	r.hooked.Store(def.Hooked)
+	r.setup.Store(def.Setup)
+	r.emu.SetForegroundColor(toRGB(chosenTheme.text, limoni.Hex("#E6E6E6"))) // for agents that ask, to fit their own colours
+	r.emu.SetBackgroundColor(toRGB(chosenTheme.ground, limoni.Hex("#101014")))
 	// pty.StartWithSize, by hand: the agent is told its terminal's path, so
 	// its hooks, which run without one, can signal on it (see claudeHooks).
 	ptmx, tty, err := pty.Open()
@@ -204,6 +219,8 @@ func (r *racer) state(now time.Time) state {
 	switch {
 	case r.ended.Load() != 0:
 		return done
+	case r.setup.Load():
+		return working
 	case (r.asked.Load() || now.Sub(time.Unix(0, r.lastOut.Load())) >= quiet) && !r.background():
 		return waiting
 	}

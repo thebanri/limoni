@@ -17,6 +17,9 @@ type link struct {
 	from, to *racer
 	say      string    // what to do with it; "" for handOver's own words
 	trusted  bool      // it goes by itself to an agent that runs commands unasked
+	files    bool      // from's work is merged into to's folder first
+	passing  bool      // only answers whose work passes the check go
+	kind     string    // "", or what it is between a lead and its agent (crew.go)
 	n        int       // hand-overs so far
 	at       time.Time // the last one, for its animation
 }
@@ -56,8 +59,8 @@ func (u *ui) addLink(a, b *racer) *link {
 			return nil
 		}
 	}
-	if i := slices.IndexFunc(u.links, func(l *link) bool { return l.from == a && l.to == b }); i >= 0 {
-		return u.links[i]
+	if l := u.linkOf(a, b, ""); l != nil {
+		return l
 	}
 	l := &link{from: a, to: b}
 	u.links = append(u.links, l)
@@ -73,6 +76,20 @@ func (u *ui) dropLink(l *link) {
 	u.held = slices.DeleteFunc(u.held, via)
 	if u.boardL == l {
 		u.boardL = nil
+	}
+	switch l.kind { // either of a lead's two takes the other with it
+	case partLink:
+		if back := u.linkOf(l.to, l.from, reportLink); back != nil {
+			u.dropLink(back)
+		}
+		c := l.from.crew
+		delete(c.out, l.to)
+		c.plan = slices.DeleteFunc(c.plan, func(p part) bool { return p.to == l.to })
+		u.gather(l.from)
+	case reportLink:
+		if out := u.linkOf(l.to, l.from, partLink); out != nil {
+			u.dropLink(out)
+		}
 	}
 }
 
@@ -92,8 +109,21 @@ func (u *ui) outOf(r *racer) []*link {
 func (u *ui) flow(now time.Time) {
 	for _, r := range u.racers {
 		turn, answer := r.lastTurn()
-		if turn == r.passed || r.state(now) == working {
+		if turn == r.passed || turn != r.stoppedAt || r.state(now) == working {
 			continue
+		}
+		if u.check != "" && r.job >= 0 && !(r.crew != nil && strings.Contains(answer, "```squeeze")) { // a lead that gives parts out is not done
+			st, _, _ := r.chk.result()
+			if st == checking { // what it has done is not known yet
+				continue
+			}
+			if st == failed && !u.paused && u.sendBack(r) {
+				r.passed = turn
+				continue
+			}
+			if st == passed {
+				r.fixes = 0
+			}
 		}
 		r.passed = turn
 		if r.task == "" { // a new chat: its agent has given it a title by now
@@ -101,7 +131,18 @@ func (u *ui) flow(now time.Time) {
 				r.task = u.titleOf(r)
 			}
 		}
-		if u.paused || len(u.outOf(r)) == 0 {
+		if lead := u.leadOf(r); lead != nil {
+			u.reported(lead, r, answer, now)
+			continue
+		}
+		if u.paused {
+			continue
+		}
+		if r.crew != nil && u.led(r, answer, now) {
+			continue
+		}
+		if !slices.ContainsFunc(u.outOf(r), func(l *link) bool { return l.kind == "" }) {
+			u.tellWaiting(r)
 			continue
 		}
 		switch {
@@ -112,12 +153,14 @@ func (u *ui) flow(now time.Time) {
 			u.notify("squeeze", r.name+" says the job is done")
 		default:
 			for _, l := range u.outOf(r) {
-				u.pass(l, answer, now, false)
+				if l.kind == "" {
+					u.pass(l, answer, now, false)
+				}
 			}
 		}
 	}
 	for _, r := range u.racers {
-		if len(r.inbox) > 0 && r.ready(now) {
+		if len(r.inbox) > 0 && r.ready(now) && !u.spent(r) {
 			u.deliver(r, now)
 		}
 		if !r.sent.IsZero() {
@@ -135,6 +178,11 @@ func (u *ui) flow(now time.Time) {
 // unless the user asked for it, when to would do what it says unasked. An
 // answer can carry what a hostile file or page told the one who wrote it.
 func (u *ui) pass(l *link, answer string, now time.Time, asked bool) {
+	if st, _, _ := l.from.chk.result(); l.passing && !asked && u.check != "" && l.from.job >= 0 && st != passed {
+		u.say(l.from.name + " does not pass the check: its answer does not go to " + l.to.name + ".")
+		u.notify("squeeze", l.from.name+" does not pass the check, so its answer stays")
+		return
+	}
 	m := message{text: u.handOver(l, answer), said: answer, goal: l.from.aim(), hops: l.from.hops + 1, via: l}
 	if m.hops > maxHops {
 		u.held = append(u.held, m)
@@ -148,7 +196,41 @@ func (u *ui) pass(l *link, answer string, now time.Time, asked bool) {
 		u.notify("squeeze", l.from.name+"'s answer waits for your OK before it goes to "+l.to.name)
 		return
 	}
-	l.to.inbox = append(l.to.inbox, m)
+	u.send(m, now)
+}
+
+// send puts m in the inbox it is for, with the work if its link brings it.
+func (u *ui) send(m message, now time.Time) {
+	l := m.via
+	if !l.files || l.from.job < 0 || l.to.job < 0 {
+		l.to.inbox = append(l.to.inbox, m)
+		u.moved(l, m, now)
+		return
+	}
+	from, to, branch, me, other := l.from.dir, l.to.dir, l.from.branch, l.from.name, l.to.name
+	go func() {
+		err := commitAll(from, "squeeze: "+me)
+		if err == nil {
+			err = bring(to, branch, "squeeze: "+other)
+		}
+		u.later(func() {
+			if !slices.Contains(u.links, l) {
+				return
+			}
+			l.to.stale.Store(true)
+			if err != nil {
+				m.text += "\n\nIts work could not be merged into your folder: " + err.Error() + ". It is on the branch " + branch + "."
+			} else {
+				m.text += "\n\nIts work is merged into your folder."
+			}
+			l.to.inbox = append(l.to.inbox, m)
+			u.moved(l, m, time.Now())
+		})
+	}()
+}
+
+// moved shows that something went along l.
+func (u *ui) moved(l *link, m message, now time.Time) {
 	l.n++
 	l.at = now
 	u.note(m, now)
@@ -171,13 +253,9 @@ func (u *ui) goOn() {
 		if m.hops > maxHops {
 			m.hops = 1
 		}
-		m.via.to.inbox = append(m.via.to.inbox, m)
-		m.via.n++
-		m.via.at = time.Now()
-		u.note(m, m.via.at)
+		u.send(m, time.Now())
 	}
 	u.held = nil
-	u.animate(handOverShown)
 }
 
 // sendLast hands over from's last answer now, as when the link is newer
@@ -228,7 +306,7 @@ func (u *ui) handOver(l *link, answer string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s, another agent, hands this over to you.\n\nThe job you share: %s\n\nYour part: %s\n\nWhat %s said:\n%s\n",
 		l.from.name, l.from.aim(), say, l.from.name, answer)
-	if l.from.dir != l.to.dir {
+	if l.from.dir != l.to.dir && !l.files {
 		fmt.Fprintf(&b, "\nIt works in %s, which is not your folder.", l.from.dir)
 		if l.from.job >= 0 {
 			fmt.Fprintf(&b, " Its changes: git -C '%s' diff %s", strings.ReplaceAll(l.from.dir, "'", `'\''`), u.baseOf(l.from))
@@ -352,7 +430,7 @@ func (r *racer) typing(k limoni.KeyEvent, newline bool) {
 	case newline || k.Type == limoni.KeySpace || (k.Type == limoni.KeyRune && !k.Ctrl && !k.Alt):
 		r.draft++
 	case k.Type == limoni.KeyEnter:
-		r.draft, r.hops = 0, 0 // the user's own words start the count again
+		r.draft, r.hops, r.fixes = 0, 0, 0 // the user's own words start the counts again
 	case k.Type == limoni.KeyEsc || (k.Ctrl && strings.ContainsRune("cCuU", k.Ch)):
 		r.draft = 0
 	case k.Type == limoni.KeyBackspace:

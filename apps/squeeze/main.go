@@ -23,14 +23,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/thebanri/limoni"
-	"github.com/thebanri/limoni/core/driver"
 )
 
 func main() {
@@ -45,14 +44,36 @@ func run(args []string) error {
 	agentList := fs.String("agents", "", "agents to race, comma separated (claude, codex, agy, opencode, gemini; a name twice races two); default: every one installed")
 	notes := fs.Bool("notes", false, "let the agents on a job share notes: each writes "+notesDir+"/<its name>.md in its worktree, and squeeze copies it to the others")
 	checkCmd := fs.String("check", "", "a shell command run in each worktree whenever its agent stops, e.g. \"go test ./...\"; it passes if it exits 0")
+	here := fs.Bool("here", false, "show the workspace of this folder here, if another window has it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	var said io.WriteCloser // in a holder, where the window waits for its word (background.go)
+	log := os.Getenv(holderEnv)
+	if log != "" {
+		_ = os.Unsetenv(holderEnv) // the agents are not to think that they are one
+		said = os.NewFile(3, "window")
+		syscall.CloseOnExec(3)
+	}
+	err := squeeze(fs, args, *agentList, *checkCmd, *notes, *here, said)
+	if said != nil {
+		if err != nil {
+			fmt.Fprintln(said, "err", strings.ReplaceAll(err.Error(), "\n", " "))
+		}
+		_ = said.Close()
+		_ = os.Remove(log)
+	}
+	return err
+}
+
+func squeeze(fs *flag.FlagSet, args []string, agentList, checkCmd string, notes, here bool, said io.WriteCloser) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
 	home, _ := os.UserHomeDir()
+	cfg, cfgErr := loadConfig(home)
+	bad := ownThemes(cfg.Themes)
 	loadTheme(home)
 	if fs.Arg(0) == "clean" {
 		root, err := git(cwd, "rev-parse", "--show-toplevel")
@@ -66,8 +87,18 @@ func run(args []string) error {
 		defer unlock()
 		return clean(strings.TrimSpace(root))
 	}
-	racing := fs.NArg() > 0 || *agentList != "" || *checkCmd != "" || *notes
-	sp := &spaces{home: home}
+	racing := fs.NArg() > 0 || agentList != "" || checkCmd != "" || notes
+	task := strings.Join(fs.Args(), " ")
+	if said == nil {
+		dir := cwd
+		if root, err := git(cwd, "rev-parse", "--show-toplevel"); err == nil {
+			dir = strings.TrimSpace(root)
+		}
+		if err := window(home, dir, task, here, args); !errors.Is(err, errNoHolder) {
+			return err
+		}
+	}
+	sp := &spaces{home: home, cfg: cfg, cfgBroken: cfgErr != nil}
 	defer func() {
 		for _, unlock := range sp.locks {
 			unlock()
@@ -81,8 +112,8 @@ func run(args []string) error {
 		return errors.New("run squeeze inside a git repository that has a commit: each agent works in a worktree of it")
 	}
 	if u.root != "" {
-		if *agentList != "" {
-			agents, err := parseAgents(*agentList)
+		if agentList != "" {
+			agents, err := parseAgents(agentList)
 			if err != nil {
 				return err
 			}
@@ -98,59 +129,43 @@ func run(args []string) error {
 				}
 			}
 		}
-		u.check, u.notes = *checkCmd, *notes
-		if task := strings.Join(fs.Args(), " "); task != "" {
+		if checkCmd != "" {
+			u.check = checkCmd
+		}
+		if notes {
+			u.notes.Store(true)
+		}
+		if task != "" {
 			u.prompt, u.jobs, u.mode = task, []string{task}, raceMode
 		}
+	}
+	switch {
+	case cfgErr != nil:
+		u.say("The settings cannot be read, so none of them hold: " + cfgErr.Error())
+	case len(bad) > 0:
+		u.say("These themes of yours need a name and six colours as #RRGGBB: " + strings.Join(bad, ", "))
+	}
+	if said != nil {
+		return hold(sp, said)
 	}
 	return runUI(sp)
 }
 
-// runUI runs the workspaces on the terminal until the user quits, and stops
-// their agents.
+// runUI runs the workspaces on this process's terminal until the user quits,
+// and stops their agents.
 func runUI(sp *spaces) error {
 	term, err := limoni.New()
 	if err != nil {
 		return err
 	}
-	defer term.Close()
-	app := limoni.NewApp(term, limoni.WithCatchCtrlC(true), limoni.WithFPS(2), limoni.WithTitle("squeeze"))
-	sp.adopt = func(u *ui) {
-		u.wake = app.Wakeup
-		u.notify = func(title, body string) {
-			if len(sp.list) > 1 {
-				title += " · " + u.label()
-			}
-			app.Notify(title, body)
-		}
-		u.copy = func(text string) { _ = driver.WriteClipboard(term.Driver(), text) }
-		u.open = func(url string) {
-			if err := openURL(url); err != nil {
-				u.say("Could not open " + url + ": " + err.Error())
-			} else {
-				u.say("Opened " + url)
-			}
-		}
-	}
-	for _, u := range sp.list {
-		sp.adopt(u)
-	}
 	// A closed terminal stops the agents too: some outlive it, and would
 	// still hold the conversation squeeze opens again the next time.
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
 	defer cancel()
-	err = app.Run(ctx, sp.frame)
-	told := map[string]bool{}
-	for _, u := range sp.list {
-		u.save(time.Now())
-		for _, r := range u.racers {
-			r.stop()
-		}
-		if u.started && !told[u.root] {
-			told[u.root] = true
-			fmt.Printf("The agents' worktrees are in %s; `squeeze clean` removes them.\n", worktreesDir(u.root))
-		}
-	}
+	err = sp.run(ctx, term)
+	text := sp.finish()
+	_ = term.Close()
+	fmt.Print(text)
 	return err
 }
 

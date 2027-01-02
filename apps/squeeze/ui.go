@@ -26,6 +26,7 @@ const (
 	boardMode
 	spacesMode
 	inboxMode
+	settingsMode
 )
 
 const (
@@ -36,10 +37,10 @@ const (
 var (
 	yellow limoni.Style // the theme's accent
 	dim    = limoni.Style{Modifier: limoni.ModifierDim}
-	cyan   = limoni.Style{Fg: limoni.Hex("#7FD4E8")}
+	cyan   limoni.Style
 	bold   = limoni.Style{Modifier: limoni.ModifierBold}
-	green  = limoni.Style{Fg: limoni.Hex("#98C379")}
-	red    = limoni.Style{Fg: limoni.Hex("#E06C75")}
+	green  limoni.Style
+	red    limoni.Style
 	picked limoni.Style // the row picked
 )
 
@@ -47,8 +48,10 @@ var (
 // up. It is only touched by the draw loop; racers report through wake.
 type ui struct {
 	root, base, raceID string
-	check              string // -check: run in each worktree when its agent stops
-	notes              bool   // -notes: racers on a job share notes (notes.go)
+	check              string      // -check: run in each worktree when its agent stops
+	notes              atomic.Bool // -notes: racers on a job share notes (notes.go)
+	cfg                *config     // what the user set (settings.go)
+	cfgBroken          bool        // it could not be read: it is not written either
 	wake               func()
 	notify             func(title, body string)
 	copy               func(text string) // to the user's clipboard (OSC 52)
@@ -77,12 +80,20 @@ type ui struct {
 	inCmd    int     // the command picked in the inbox
 	find     *finder // the search box, while it is open
 	typedIn  *racer  // who had the keys when another screen was opened over it
-	paneW    int
+	paneW    int     // an agent's screen
+	fullW    int     // the room for one, or for two side by side
 	paneH    int
 
 	// compare
 	files   []fileChange
 	fileSel int
+	marks   map[*racer]map[string]bool // the files marked to be merged alone
+	beside  *racer                     // whose diff is shown next to it
+	other   *widgets.DiffViewState
+	diffBox limoni.Rect // where the diff was drawn, for clicks
+	noteAt  int         // the row clicked for a note, until its text is read; -1 for none
+	merges  []merged    // those that can be taken back
+	clash   []string    // the files of the conflict asked about
 	diff    *widgets.DiffViewState
 	diffFor string
 	output  bool // the check's output is shown instead of the diff
@@ -126,6 +137,22 @@ type ui struct {
 	savedAt time.Time
 	gone    atomic.Bool // its tab was closed: watch ends
 
+	dueMu sync.Mutex
+	due   []func() // what goroutines have left for the draw loop (later)
+
+	// starting a job
+	teamAt int   // which of teams
+	first  int   // which of the agents picked comes first
+	crewUp *team // the one to start with the first frame
+	split  bool  // two agents side by side
+	second *racer
+	panes  [2]limoni.Rect // where they were drawn
+	paneR  [2]*racer
+
+	setTab, setSel int // the settings
+	setBack        mode
+	deep           deepFind // what is said in old chats (find.go)
+
 	// every workspace (history.go)
 	past      []saved // those remembered
 	spaceSel  int
@@ -145,7 +172,7 @@ type ui struct {
 
 func newUI(root, base, prompt string, agents []agentDef) *ui {
 	u := &ui{root: root, base: base, prompt: prompt, agents: agents, input: widgets.NewTextAreaState(),
-		raceID: time.Now().Format("20060102-150405"), id: newID()}
+		raceID: time.Now().Format("20060102-150405"), id: newID(), cfg: &config{}, noteAt: -1}
 	u.chosen = make([]int, len(agents))
 	for i := range u.chosen {
 		u.chosen[i] = 1
@@ -174,7 +201,7 @@ func (u *ui) frame(f *limoni.Frame, ev *limoni.Event) bool {
 		case driver.EventPaste:
 			if u.find != nil {
 				u.find.in.SetValue(u.find.in.Value() + oneLine(ev.Paste.Text))
-			} else if (u.mode == boardMode || u.mode == spacesMode) && u.entry != nil {
+			} else if u.entry != nil {
 				u.entry.input.SetValue(u.entry.input.Value() + ev.Paste.Text)
 			} else if u.attached {
 				u.racers[u.sel].emu.Paste(ev.Paste.Text)
@@ -191,6 +218,7 @@ func (u *ui) frame(f *limoni.Frame, ev *limoni.Event) bool {
 	if u.quit {
 		return false
 	}
+	u.doDue()
 	u.buttons = u.buttons[:0]
 	use(u.look())
 	if a := f.Area(); a.Width < minWidth || a.Height < minHeight {
@@ -200,7 +228,11 @@ func (u *ui) frame(f *limoni.Frame, ev *limoni.Event) bool {
 		return true
 	}
 	// The agents' screens are the pane's size whichever screen is up.
-	u.paneW, u.paneH = int(f.Area().Width)-sidebar-2, int(f.Area().Height)-4
+	u.fullW, u.paneH = int(f.Area().Width)-sidebar-2, int(f.Area().Height)-4
+	u.paneW = u.fullW
+	if u.splits() {
+		u.paneW = (u.paneW+2)/2 - 2
+	}
 	for _, r := range u.racers {
 		r.resize(u.paneW, u.paneH)
 	}
@@ -219,6 +251,13 @@ func (u *ui) frame(f *limoni.Frame, ev *limoni.Event) bool {
 		u.drawSpaces(f)
 	case inboxMode:
 		u.drawInbox(f)
+	case settingsMode:
+		u.drawSettings(f)
+	}
+	if u.entry != nil && (u.mode == inboxMode || u.mode == compareMode) {
+		a := f.Area()
+		u.drawEntry(f, limoni.NewRect(a.X, a.Y+1, a.Width, a.Height-2))
+		u.footer(f, "Enter takes it · Shift+Enter a new line · Esc cancels")
 	}
 	if u.find != nil {
 		u.drawFind(f)
@@ -243,6 +282,14 @@ func (u *ui) key(k limoni.KeyEvent) {
 	}
 	if k.Type == limoni.KeyF4 && plain && u.confirm == "" && u.entry == nil && u.mode != setupMode {
 		u.openFind()
+		return
+	}
+	if u.entry != nil && u.confirm == "" {
+		if k.Ctrl && (k.Ch == 'c' || k.Ch == 'C') {
+			u.entry = nil
+			return
+		}
+		u.entryKey(k, plain)
 		return
 	}
 	if k.Type == limoni.KeyF10 && plain && u.confirm == "" && u.mode == raceMode && u.barFor() != nil {
@@ -285,9 +332,24 @@ func (u *ui) key(k limoni.KeyEvent) {
 		u.askQuit()
 		return
 	}
+	if u.confirm == "quit" && plain && k.Ch == 'b' && u.canKeep() {
+		u.confirm = ""
+		u.toBackground()
+		return
+	}
 	if u.confirm != "" {
 		u.answer(plain && (k.Ch == 'y' || k.Type == limoni.KeyEnter))
 		return
+	}
+	if !k.Ctrl && !k.Alt && u.mode != setupMode && u.mode != chatsMode && u.mode != settingsMode {
+		switch k.Ch {
+		case '?':
+			u.openKeys()
+			return
+		case ',':
+			u.openSettings()
+			return
+		}
 	}
 	switch u.mode {
 	case setupMode:
@@ -304,12 +366,15 @@ func (u *ui) key(k limoni.KeyEvent) {
 		u.spacesKey(k, plain)
 	case inboxMode:
 		u.inboxKey(k, plain)
+	case settingsMode:
+		u.settingsKey(k, plain)
 	}
 }
 
 // tick is what goes on whichever screen is up, and in the workspaces not
 // shown: agents that stop, answers handed over, the workspace written down.
 func (u *ui) tick(now time.Time) {
+	u.doDue()
 	u.stopped(now)
 	if u.stoppingAt.IsZero() {
 		u.flow(now)
@@ -332,6 +397,14 @@ func (u *ui) setupKey(k limoni.KeyEvent, plain bool) {
 		u.resume()
 	case k.Ctrl && (k.Ch == 'w' || k.Ch == 'W'):
 		u.openSpaces()
+	case k.Ctrl && (k.Ch == 's' || k.Ch == 'S'):
+		u.openSettings()
+	case k.Ctrl && (k.Ch == 'l' || k.Ch == 'L'):
+		u.first++
+	case k.Type == limoni.KeyTab && k.Shift:
+		u.nextTeam(-1)
+	case k.Type == limoni.KeyTab:
+		u.nextTeam(1)
 	case k.Type == limoni.KeyEsc:
 		u.leave()
 	case k.Type == limoni.KeyEnter && plain:
@@ -351,6 +424,9 @@ func (u *ui) pick(i int) {
 	if def := u.choices()[i]; !onPath(def.Bin) {
 		u.askInstall(def)
 		return
+	}
+	if u.teamAt >= 4 { // one the user kept has agents of its own
+		u.teamAt = 0
 	}
 	u.chosen[i]++
 }
@@ -382,12 +458,7 @@ func (u *ui) offer(defs []agentDef) {
 // job, or more agents on a job under way when its task is given again.
 func (u *ui) begin() {
 	task := strings.TrimSpace(u.input.Value())
-	var picked []agentDef
-	for i, a := range u.choices() {
-		for range u.chosen[i] {
-			picked = append(picked, a)
-		}
-	}
+	picked, t := u.pickedAgents(), u.team()
 	switch {
 	case task == "":
 		u.say("Write the task first.")
@@ -395,16 +466,31 @@ func (u *ui) begin() {
 	case len(picked) == 0:
 		u.say("Pick at least one agent (F1…F9 or a click).")
 		return
+	case len(picked) < 2 && len(t.Links) > 0:
+		u.say(t.Name + " needs two agents or more: F1… adds them, one name twice too.")
+		return
+	}
+	for _, d := range picked {
+		if len(t.Links) > 0 && !onPath(d.Bin) {
+			u.say(d.Name + " is not installed.")
+			return
+		}
 	}
 	u.mode = raceMode
 	if !u.started { // the race starts with the first frame
-		u.prompt, u.jobs, u.agents = task, []string{task}, picked
+		u.prompt, u.jobs, u.agents, u.crewUp = task, []string{task}, picked, &t
 		return
 	}
 	job := slices.Index(u.jobs, task)
 	if job < 0 {
 		job = len(u.jobs)
 		u.jobs = append(u.jobs, task)
+	}
+	if len(t.Links) > 0 {
+		u.agents = append(u.agents, picked...)
+		u.attached = false
+		u.startTeam(t, picked, job)
+		return
 	}
 	for _, def := range picked {
 		u.add(def, job)
@@ -422,7 +508,7 @@ func (u *ui) newJob() {
 	if r := u.racers[u.sel]; r.job >= 0 {
 		u.input.SetValue(r.task)
 	}
-	u.chosen = make([]int, len(u.choices()))
+	u.chosen, u.teamAt, u.first = make([]int, len(u.choices())), 0, 0
 }
 
 // startStyle is the button that starts what the setup screen says.
@@ -454,7 +540,7 @@ func (u *ui) drawSetup(f *limoni.Frame) {
 	}
 	// As tall as what it holds: the line about it, the task, the agents,
 	// the jobs under way, the buttons; no taller than the window.
-	need := 1 + 1 + 6 + 1 + 1 + u.agentCardsHeight(box.Width-4) + 1 + 1 + 2
+	need := 1 + 1 + 6 + 1 + 1 + u.agentCardsHeight(box.Width-4) + 3 + 1 + 1 + 2
 	if u.started {
 		need += 2 + len(u.jobs)
 	}
@@ -491,6 +577,13 @@ func (u *ui) drawSetup(f *limoni.Frame) {
 		u.drawAgentCards(f, x, y, w)
 	}
 	y += uint16(u.agentCardsHeight(w))
+	if y+3 < bottom {
+		y++
+	}
+	if y < bottom { // how they work together, last of what has to be there
+		u.drawTeams(f, x, y, w, y+1 < bottom)
+		y += 2
+	}
 	if u.started && y+2 < bottom {
 		y++
 		line("Jobs under way", bold, x, 15)
@@ -526,7 +619,11 @@ func (u *ui) drawSetup(f *limoni.Frame) {
 		}
 	}
 	if all := (btn{"^W", "Workspaces", u.openSpaces}); room+keyButtonWidth(all)+3 <= bx {
-		u.keyButton(f, bx-keyButtonWidth(all)-3, bottom, all, nil)
+		bx -= keyButtonWidth(all) + 3
+		u.keyButton(f, bx, bottom, all, nil)
+	}
+	if set := (btn{"^S", "Settings", u.openSettings}); room+keyButtonWidth(set)+3 <= bx {
+		u.keyButton(f, bx-keyButtonWidth(set)-3, bottom, set, nil)
 	}
 	if inRace {
 		u.footer(f, "Enter starts · F1… picks agents · Esc cancels")
@@ -556,15 +653,13 @@ func (u *ui) agentCardsHeight(w uint16) int {
 // symbolsDashed is the border of an agent not installed yet.
 var symbolsDashed = widgets.BorderSymbols{Horizontal: '╌', Vertical: '╎', TopLeft: '╭', TopRight: '╮', BottomLeft: '╰', BottomRight: '╯'}
 
-// tint is c faded towards the terminal's dark background, for the inside
-// of a picked card.
+// tint is c faded towards the background, for the inside of a picked card.
 func tint(hex string) limoni.Color {
-	var r, g, b int
-	if _, err := fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b); err != nil {
-		return picked.Bg
+	bg := limoni.Hex("#1E1E1E")
+	if light {
+		bg = groundBg
 	}
-	mix := func(v, bg int) uint8 { return uint8(bg + (v-bg)*18/100) }
-	return limoni.RGB(mix(r, 0x1E), mix(g, 0x1E), mix(b, 0x1E))
+	return mix(bg, limoni.Hex(hex), 0.18)
 }
 
 // drawAgentCards draws a card per agent on the setup screen: its name and
@@ -579,7 +674,7 @@ func (u *ui) drawAgentCards(f *limoni.Frame, x, y, w uint16) {
 		cx := x + uint16(i%cols*(cw+1))
 		cy := y + uint16(i/cols*(agentCardH+1))
 		inner := uint16(cw - 2)
-		c := limoni.Hex(ag.Color)
+		c := tone(ag.Color)
 		ready := onPath(ag.Bin)
 		n := u.chosen[i]
 		state := u.inst.get(ag.Name)
@@ -665,10 +760,11 @@ func (u *ui) drawAgentCards(f *limoni.Frame, x, y, w uint16) {
 // size of the pane.
 func (u *ui) start() {
 	u.prepare()
-	taken := u.worktreesInUse()
-	for _, def := range u.agents {
-		u.launch(def, u.freeName(def.Name, taken...), 0)
+	t := team{}
+	if u.crewUp != nil {
+		t = *u.crewUp
 	}
+	u.startTeam(t, u.agents, 0)
 	u.watchOnce()
 }
 
@@ -695,8 +791,9 @@ func (u *ui) prepare() {
 }
 
 // launch starts def on job as the racer called name, in a worktree of its
-// own, after the job's other racers. It returns the racer's index, or -1.
-func (u *ui) launch(def agentDef, name string, job int) int {
+// own, after the job's other racers. It is told task, or with "" waits for
+// what it is handed. It returns the racer's index, or -1.
+func (u *ui) launch(def agentDef, name string, job int, task string) int {
 	dir := filepath.Join(worktreesDir(u.root), name) // the same path every race: agents remember trust per path
 	branch := "squeeze/" + u.raceID + "/" + name
 	for n := 2; ; n++ { // one closed before had the same name
@@ -709,11 +806,21 @@ func (u *ui) launch(def agentDef, name string, job int) int {
 		u.say(err.Error())
 		return -1
 	}
-	if err := linkIgnored(u.root, dir); err != nil {
+	p := u.proj()
+	if p.Setup != "" {
+		unlinkIgnored(dir) // npm ci would empty the main tree's node_modules through the link
+	} else if err := linkIgnored(u.root, dir); err != nil {
 		u.say(name + ": " + err.Error())
 	}
-	task := u.jobs[job]
-	if u.notes {
+	if err := copyIgnored(u.root, dir, p.copies()); err != nil {
+		u.say(name + ": " + err.Error())
+	}
+	if task == "" {
+		if d, ok := chatDef(chat{agent: def.Name, dir: dir}, filepath.Dir(worktreesDir(u.root)), true); ok {
+			def = d
+		}
+	}
+	if u.notes.Load() && task != "" {
 		if err := os.MkdirAll(filepath.Join(dir, notesDir), 0o755); err != nil {
 			u.say(name + ": " + err.Error())
 		}
@@ -721,12 +828,16 @@ func (u *ui) launch(def agentDef, name string, job int) int {
 	}
 	// Its hooks' input goes beside the worktrees, out of its diff.
 	subs := filepath.Join(filepath.Dir(worktreesDir(u.root)), "subs", name)
-	r, err := startRacer(def, name, task, dir, branch, subs, u.paneW, u.paneH, u.wake)
+	port := u.freePort()
+	r, err := startRacer(afterSetup(withPort(def, port), p.Setup), name, task, dir, branch, subs, u.paneW, u.paneH, u.wake)
 	if err != nil {
 		u.say(name + ": " + err.Error())
 		return -1
 	}
-	r.task, r.job, r.base = u.jobs[job], job, u.base
+	r.task, r.job, r.base, r.port = u.jobs[job], job, u.base, port
+	if task == "" {
+		r.asked.Store(true) // it waits from the start
+	}
 	at := len(u.racers)
 	for i, o := range u.racers {
 		if o.job <= job {
@@ -745,7 +856,7 @@ func (u *ui) launch(def agentDef, name string, job int) int {
 // add joins def to job, during the race, and shows it.
 func (u *ui) add(def agentDef, job int) {
 	u.agents = append(u.agents, def)
-	if i := u.launch(def, u.freeName(def.Name, u.worktreesInUse()...), job); i >= 0 {
+	if i := u.launch(def, u.freeName(def.Name, u.worktreesInUse()...), job, u.jobs[job]); i >= 0 {
 		u.sel, u.attached, u.viewR = i, false, nil
 	}
 }
@@ -800,16 +911,24 @@ func (u *ui) watch() {
 		u.racersMu.Lock()
 		racers := slices.Clone(u.racers)
 		u.racersMu.Unlock()
-		if u.notes {
+		if u.notes.Load() {
 			shareNotes(racers)
 		}
 		for _, r := range racers {
-			if r.job >= 0 {
+			r.count()
+			// One that has printed nothing has changed nothing: git is not
+			// asked again but now and then, for changes made by others.
+			if out := r.lastOut.Load(); r.job >= 0 && (r.stale.Swap(false) || out != r.seenOut || time.Since(r.seenAt) > 30*time.Second) {
+				r.seenOut, r.seenAt = out, time.Now()
 				r.refresh(u.baseOf(r))
 			}
 		}
 		u.wake()
-		time.Sleep(2 * time.Second)
+		every := 2 * time.Second
+		if u.sp != nil && u.sp.away.Load() { // nobody looks
+			every = 20 * time.Second
+		}
+		time.Sleep(every)
 	}
 }
 
@@ -847,6 +966,11 @@ func (u *ui) raceKey(k limoni.KeyEvent, plain bool) {
 		u.sp.step(k.Shift)
 	case plain && k.Ch == 't' && len(u.racers) > 0 && u.check != "":
 		u.runCheck(u.racers[u.sel], true)
+	case plain && k.Ch == 's' && len(u.racers) > 1:
+		if u.split = !u.split; u.split && !u.splits() {
+			u.split = false
+			u.say("Two side by side need a wider window.")
+		}
 	case plain && k.Ch == 'q':
 		u.askQuit()
 	}
@@ -869,7 +993,22 @@ func (u *ui) drawRace(f *limoni.Frame) {
 		if u.attached {
 			note = " typing · F12 leaves "
 		}
-		inner := u.frameFor(f, r, "", note, u.attached)
+		if !u.attached {
+			note = " " + r.usage().String() + " "
+		}
+		a := f.Area()
+		box := limoni.NewRect(a.X+sidebar, a.Y+1, a.Width-sidebar, a.Height-2)
+		u.paneR = [2]*racer{r, nil}
+		if u.splits() {
+			half := limoni.NewRect(box.X+box.Width-box.Width/2, box.Y, box.Width/2, box.Height)
+			o := u.beside2()
+			in := u.frameIn(f, half, o, "", " a click types into it ", false)
+			f.RenderWidget(pane{r: o, sel: &u.marked}, in)
+			u.panes[1], u.paneR[1] = half, o
+			box.Width -= half.Width
+		}
+		u.panes[0] = box
+		inner := u.frameIn(f, box, r, "", note, u.attached)
 		f.RenderWidget(pane{r: r, cursor: u.attached, sel: &u.marked}, inner)
 		if !r.shown.Load() && r.ended.Load() == 0 && now.Sub(r.started) > time.Second {
 			text := r.name + " is starting…"
@@ -889,7 +1028,7 @@ func (u *ui) drawRace(f *limoni.Frame) {
 	case u.root == "":
 		u.footer(f, "↑↓ pick · Enter types into it · b board · x close · q quit"+u.spaceHelp())
 	default:
-		u.footer(f, "↑↓ pick · Enter types into it · n new job"+u.checkHelp()+" · x close · q quit"+u.spaceHelp())
+		u.footer(f, "↑↓ pick · Enter types into it · n new job"+u.checkHelp()+" · s two at once · x close · q quit · ? keys"+u.spaceHelp())
 	}
 	if !u.viewing() {
 		u.drawBar(f)
@@ -980,8 +1119,9 @@ func (u *ui) drawCards(f *limoni.Frame, now time.Time) {
 		y += 2
 	}
 	if u.mode == raceMode && y < bottom && u.cardTop == 0 && shown == len(u.racers) {
-		drawSpans(f, a.X+2, uint16(bottom-1), sidebar-3, limoni.Style{}, []span{{"Theme  ", soft}, {chosenTheme.name, limoni.Style{}}})
-		u.buttons = append(u.buttons, button{x: int(a.X), y: bottom - 1, w: sidebar, act: u.openThemes})
+		drawSpans(f, a.X+2, uint16(bottom-1), sidebar-3, limoni.Style{}, []span{{"F1", yellow.Merge(bold)}, {" Settings", limoni.Style{}}, {"  ? Keys", soft}})
+		u.buttons = append(u.buttons, button{x: int(a.X) + 12, y: bottom - 1, w: sidebar - 12, act: u.openKeys},
+			button{x: int(a.X), y: bottom - 1, w: 12, act: u.openSettings})
 	}
 	f.RenderWidget(ground{logBg}, limoni.NewRect(a.X, a.Y+1, sidebar, a.Height-2))
 }
@@ -1093,7 +1233,7 @@ func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.T
 	if len(u.jobs) > 1 && r.job >= 0 {
 		job = fmt.Sprintf("#%d %s", r.job+1, r.task)
 	}
-	c := limoni.Style{Fg: limoni.Hex(r.color)}
+	c := limoni.Style{Fg: tone(r.color)}
 	t := clock(r.elapsed(now).Round(time.Second))
 	tw := uint16(len(t))
 	for row := range uint16(cardH) {
@@ -1114,8 +1254,16 @@ func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.T
 	switch {
 	case r.state(now) == done:
 		state, ss = "■ exited", soft
+	case r.crew != nil && len(r.crew.plan) > 0:
+		state, ss = "✋ its plan waits for your OK", yellow
 	case at >= 0 && at < len(ws):
 		state, ss = "$ "+ws[at].cmd, yellow
+	case r.crew != nil && len(r.crew.out) > 0 && r.state(now) == waiting:
+		state, ss = fmt.Sprintf("◌ waits for %d agents", len(r.crew.out)), soft
+	case r.setup.Load():
+		state = "● getting its folder ready"
+	case u.benched(r, now):
+		state, ss = "◌ waits for its part", soft
 	case r.state(now) == waiting:
 		state, ss = "◐ waiting for you", yellow
 	}
@@ -1132,16 +1280,19 @@ func (u *ui) drawRacer(f *limoni.Frame, r *racer, i int, x, y uint16, now time.T
 	}
 }
 
-// ink is the text colour on a coloured title.
-var ink = limoni.Hex("#1E1E1E")
+// ink is the text colour on a coloured title (theme.go).
+var ink limoni.Color
 
 // frameFor draws what goes round the right-hand side: a row with r's name,
 // what is shown of it, and note at its right; while the user types into the
 // agent, a line in its colour down the side. It returns the area inside.
 func (u *ui) frameFor(f *limoni.Frame, r *racer, what, note string, typing bool) limoni.Rect {
 	a := f.Area()
-	c := limoni.Hex(r.color)
-	box := limoni.NewRect(a.X+sidebar, a.Y+1, a.Width-sidebar, a.Height-2)
+	return u.frameIn(f, limoni.NewRect(a.X+sidebar, a.Y+1, a.Width-sidebar, a.Height-2), r, what, note, typing)
+}
+
+func (u *ui) frameIn(f *limoni.Frame, box limoni.Rect, r *racer, what, note string, typing bool) limoni.Rect {
+	c := tone(r.color)
 	nw := uint16(cell.StringWidth(note))
 	spans := []span{{r.name, limoni.Style{Fg: c, Modifier: limoni.ModifierBold}}}
 	if what != "" {
@@ -1192,28 +1343,71 @@ func (u *ui) stopped(now time.Time) {
 	if !u.stoppingAt.IsZero() { // quitting stops them; that is no news
 		return
 	}
-	for i, r := range u.racers {
+	for _, r := range u.racers {
 		idle := r.state(now) != working
+		turn, _ := r.lastTurn()
 		if !idle && r.idle {
 			r.resume(now)
 		}
-		if idle && !r.idle {
-			r.pause()
-			if !(u.attached && i == u.sel) {
-				msg := r.name + " is waiting for you"
-				if a := r.ask(); a != "" {
-					msg = r.name + ": " + a
-				}
-				u.notify("squeeze", msg)
+		if idle && (!r.idle || turn != r.stoppedAt) { // a short turn can begin and end between two frames
+			if !r.idle {
+				r.pause()
 			}
-			u.runCheck(r, false)
+			more := turn != r.stoppedAt && u.goesOn(r)
+			r.stoppedAt = turn
+			if turn > 0 || !r.hooked.Load() { // else it has done nothing yet: it starts, or waits for its part
+				u.runCheck(r, false)
+			}
+			if !more { // else flow says so, if nothing comes of it
+				u.tellWaiting(r)
+			}
 		}
 		r.idle = idle
 	}
 }
 
+// goesOn reports whether flow may have something to do with what r answered,
+// so that it is not waiting for the user yet.
+func (u *ui) goesOn(r *racer) bool {
+	return u.check != "" && r.job >= 0 || r.crew != nil || u.leadOf(r) != nil || !u.paused && len(u.outOf(r)) > 0
+}
+
+// tellWaiting tells the user that r waits, unless they are typing into it.
+func (u *ui) tellWaiting(r *racer) {
+	if u.attached && u.racers[u.sel] == r {
+		return
+	}
+	msg := r.name + " is waiting for you"
+	if a := r.ask(); a != "" {
+		msg = r.name + ": " + a
+	}
+	u.notify("squeeze", msg)
+}
+
+// later has the draw loop run fn: what goroutines found out is not theirs to
+// write down.
+func (u *ui) later(fn func()) {
+	u.dueMu.Lock()
+	u.due = append(u.due, fn)
+	u.dueMu.Unlock()
+	u.wake()
+}
+
+func (u *ui) doDue() {
+	u.dueMu.Lock()
+	due := u.due
+	u.due = nil
+	u.dueMu.Unlock()
+	for _, fn := range due {
+		fn()
+	}
+}
+
 func (u *ui) runCheck(r *racer, force bool) {
 	if u.check != "" && r.job >= 0 {
+		r.chk.mu.Lock()
+		r.chk.low = !u.cfg.FastChecks
+		r.chk.mu.Unlock()
 		r.chk.run(u.check, r.dir, u.baseOf(r), force, u.wake)
 	}
 }
@@ -1228,6 +1422,20 @@ func (u *ui) compareKey(k limoni.KeyEvent, plain bool) {
 	switch {
 	case k.Type == limoni.KeyEsc || (plain && k.Ch == 'c'):
 		u.toRace()
+	case k.Type == limoni.KeySpace && len(u.files) > 0 && !u.output:
+		u.mark(u.racers[u.sel], u.files[min(u.fileSel, len(u.files)-1)].Path)
+	case plain && k.Ch == 'v':
+		u.nextBeside()
+	case plain && k.Ch == 'n' && len(u.files) > 0:
+		u.askNote("")
+	case plain && k.Ch == 'u':
+		u.undoMerge()
+	case plain && k.Ch == 'g':
+		u.askCommit()
+	case plain && k.Ch == 'p':
+		u.askPull()
+	case plain && k.Ch == 'r':
+		u.update(u.racers[u.sel])
 	case k.Type == limoni.KeyLeft || k.Type == limoni.KeyTab && k.Shift:
 		u.sel = max(u.sel-1, 0)
 		u.fileSel, u.outOff = 0, 0
@@ -1273,7 +1481,7 @@ func (u *ui) drawCompare(f *limoni.Frame) {
 		y += 2
 		if u.output {
 			u.drawOutput(f, r, limoni.NewRect(x, y, w, bottom-y))
-			u.footer(f, "←→ agent · PgUp/PgDn scroll · o diff · t check again · m merge this one · Esc back")
+			u.footer(f, "←→ agent · PgUp/PgDn scroll · o diff · t check again · m merge this one · Esc back · ? keys")
 			return
 		}
 	}
@@ -1297,8 +1505,13 @@ func (u *ui) drawCompare(f *limoni.Frame) {
 		if fc.Added >= 0 {
 			stat = fmt.Sprintf("+%d −%d", fc.Added, fc.Removed)
 		}
+		tick := " "
+		if u.marks[r][fc.Path] {
+			tick = "✓"
+		}
 		f.RenderWidget(&limoni.Paragraph{Text: fmt.Sprintf(" %-12s %s", stat, fc.Path), Style: style},
 			limoni.NewRect(x, y+uint16(i), w, 1))
+		drawSpans(f, x, y+uint16(i), 1, style, []span{{tick, green}})
 	}
 	y += uint16(listRows) + 1
 
@@ -1308,15 +1521,10 @@ func (u *ui) drawCompare(f *limoni.Frame) {
 		u.footer(f, "←→ agent · ↑↓ file · m merge this one · Esc back")
 		return
 	}
-	if key := r.name + "\x00" + fc.Path; key != u.diffFor {
-		before, after := versions(r.dir, u.baseOf(r), fc.Path)
-		u.diff = widgets.NewDiffViewState(before, after, widgets.LanguageForFile(fc.Path), 3)
-		u.diffFor = key
-	}
-	f.RenderWidget(widgets.DiffView{ID: "diff", State: u.diff}, limoni.NewRect(x, y, w, bottom-y))
-	help := "←→ agent · ↑↓ file · PgUp/PgDn scroll · m merge this one · Esc back"
+	u.drawDiffs(f, r, fc, limoni.NewRect(x, y, w, bottom-y))
+	help := "←→ agent · ↑↓ file · Space marks it · m merge · v beside another · n note · g commit · p pull request · r update · ? keys"
 	if u.check != "" {
-		help = "←→ agent · ↑↓ file · PgUp/PgDn scroll · o check output · m merge this one · Esc back"
+		help = "o check output · " + help
 	}
 	u.footer(f, help)
 }
@@ -1384,6 +1592,12 @@ func (u *ui) mouse(m driver.MouseEvent) {
 		}
 		return
 	}
+	if u.mode == settingsMode {
+		if u.confirm == "" && u.entry == nil {
+			u.settingsMouse(m)
+		}
+		return
+	}
 	if len(u.racers) == 0 || u.confirm != "" {
 		return
 	}
@@ -1416,6 +1630,13 @@ func (u *ui) mouse(m driver.MouseEvent) {
 		return
 	}
 	px, py := x-sidebar-1, y-2 // inside the frame
+	if o := u.paneR[1]; o != nil && u.splits() && inside(u.panes[1], x, y) {
+		if click { // the two change places
+			u.second = u.racers[u.sel]
+			u.sel, u.attached = max(slices.Index(u.racers, o), 0), true
+		}
+		return
+	}
 	if px < 0 || py < 0 || px >= u.paneW || py >= u.paneH {
 		return
 	}
@@ -1491,6 +1712,8 @@ func (u *ui) compareMouse(m driver.MouseEvent, y int, click bool) {
 	switch {
 	case click && y >= u.listY && y < u.listY+u.listN:
 		u.fileSel = u.listTop + y - u.listY
+	case click && !u.output && u.entry == nil && inside(u.diffBox, int(m.X), y):
+		u.noteAt = y // its text is on the screen: the next frame reads it
 	case step != 0 && u.output:
 		u.outOff = max(u.outOff-step, 0)
 	case step != 0 && u.diff != nil:
@@ -1540,11 +1763,15 @@ func (u *ui) header(f *limoni.Frame) {
 		left = u.buttonRow(f, a.Y, fitButtons([]btn{keys[0].btn, keys[1].btn, keys[2].btn, keys[3].btn, {"Esc", "Back", u.toRace}, quit}, int(a.X+a.Width)-int(x))...)
 	case u.mode == inboxMode:
 		left = u.buttonRow(f, a.Y, btn{"Esc", "Back", u.toRace}, quit)
+	case u.mode == settingsMode:
+		left = u.buttonRow(f, a.Y, btn{"Esc", "Back", u.settingsBack}, quit)
 	case len(u.racers) > 0:
 		var bs []btn
-		for _, b := range keys {
+		last := len(keys) - 1 // the settings are the first to go where there is no room: the sidebar has them
+		for _, b := range keys[:last] {
 			bs = append(bs, b.btn)
 		}
+		bs = slices.Insert(bs, 2, keys[last].btn)
 		left = u.buttonRow(f, a.Y, fitButtons(append(bs, quit), int(a.X+a.Width)-int(x))...)
 	case u.root == "":
 		left = u.buttonRow(f, a.Y, btn{"o", "Chats", u.openChats}, quit)
@@ -1588,7 +1815,7 @@ func (u *ui) screenKeys() []screenKey {
 		ks = append(ks, screenKey{btn{"F8", "New job", u.newJob}, driver.KeyF8},
 			screenKey{btn{"F9", "Compare", u.compare}, driver.KeyF9})
 	}
-	return ks
+	return append(ks, screenKey{btn{"F1", "Settings", u.openSettings}, driver.KeyF1})
 }
 
 // over opens the screen m, and toRace goes back from it to the agents: into
@@ -1600,7 +1827,7 @@ func (u *ui) over(m mode) {
 			u.typedIn = u.racers[u.sel]
 		}
 	}
-	u.mode, u.attached, u.viewR = m, false, nil
+	u.mode, u.attached, u.viewR, u.entry = m, false, nil, nil
 }
 
 func (u *ui) toRace() {
@@ -1673,6 +1900,8 @@ func (u *ui) answer(yes bool) {
 		u.forget(u.about)
 	case yes && question == "install":
 		u.installAgent(u.pending)
+	case yes && question == "conflict":
+		u.settle(u.racers[u.sel])
 	}
 }
 
@@ -1706,18 +1935,15 @@ func (u *ui) askMerge() {
 }
 
 func (u *ui) askQuit() {
-	if len(u.all()) == 0 {
+	switch {
+	case len(u.all()) == 0:
 		u.quit = true
-		return
+	case u.cfg.OnQuit == "keep" && u.canKeep():
+		u.toBackground()
+	case u.cfg.OnQuit == "stop":
+		u.confirm, u.modalAt, u.attached = "", time.Now(), false
+		u.quitNow()
+	default:
+		u.ask("quit")
 	}
-	u.ask("quit")
-}
-
-func (u *ui) mergeSelected() {
-	r := u.racers[u.sel]
-	if err := merge(u.root, r.dir, r.branch, r.name); err != nil {
-		u.say("Merge failed: " + err.Error())
-		return
-	}
-	u.say(r.name + "'s changes are staged in " + u.root + ". Look them over with git diff --staged, then commit.")
 }

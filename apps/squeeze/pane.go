@@ -29,6 +29,9 @@ func (p pane) Draw(ctx cell.Context, buf *buffer.Buffer) {
 				c = p.r.emu.CellAt(x, row-sb)
 			}
 			cl := convertCell(c)
+			if light {
+				readable(&cl.Style)
+			}
 			if p.sel != nil && p.sel.r == p.r && p.sel.has(top+y, x) {
 				cl.Style.Modifier |= cell.ModifierReverse
 			}

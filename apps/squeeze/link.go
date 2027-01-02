@@ -54,3 +54,14 @@ func linkIgnored(root, dir string) error {
 	}
 	return nil
 }
+
+// unlinkIgnored takes out what linkIgnored linked into dir. A real directory
+// there stays: os.Remove only takes the links.
+func unlinkIgnored(dir string) {
+	for _, name := range linkedDirs {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			_ = os.Remove(p)
+		}
+	}
+}

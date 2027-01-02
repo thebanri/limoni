@@ -167,7 +167,7 @@ func (u *ui) drawRopes(f *limoni.Frame, area limoni.Rect, now time.Time) {
 		if !ok {
 			continue
 		}
-		s := strand{rope: r, off: u.boardOff, from: limoni.Hex(l.from.color), to: limoni.Hex(l.to.color), lit: -1}
+		s := strand{rope: r, off: u.boardOff, from: tone(l.from.color), to: tone(l.to.color), lit: -1}
 		switch {
 		case u.paused:
 			s.from, s.to = ropeGrey, ropeGrey
@@ -192,7 +192,7 @@ func (u *ui) drawRopes(f *limoni.Frame, area limoni.Rect, now time.Time) {
 	if at.x < from.x {
 		side, head = point{-1, 0}, '◀'
 	}
-	c := limoni.Hex(u.grab.r.color)
+	c := tone(u.grab.r.color)
 	f.RenderWidget(strand{rope: tie(from, at, side, head, 6+float64(abs(at.x-from.x))/5), off: u.boardOff, from: c, to: yellow.Fg, lit: -1}, area)
 }
 
@@ -203,7 +203,12 @@ var ropeGrey = limoni.Hex("#5A5A5A")
 func (u *ui) drawPart(f *limoni.Frame, area limoni.Rect, l *link, r rope) {
 	text, st := l.say, soft
 	if text == "" {
-		text = "every answer"
+		switch text = "every answer"; l.kind {
+		case partLink:
+			text = "its part"
+		case reportLink:
+			text = "its answer"
+		}
 	}
 	if slices.ContainsFunc(u.held, func(m message) bool { return m.via == l }) {
 		text, st = "✋ your OK?", yellow

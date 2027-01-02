@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/thebanri/limoni"
@@ -21,6 +22,17 @@ type spaces struct {
 	home  string
 	adopt func(*ui)         // ties a ui to the terminal
 	locks map[string]func() // releases each repository open, by its root
+
+	cfg       *config
+	cfgBroken bool
+
+	// a holder's (background.go)
+	held   bool                     // the agents can go on without the window
+	keep   bool                     // the user asked for it
+	moved  atomic.Bool              // another window took this one's place
+	away   atomic.Bool              // there is no window
+	wakeup atomic.Pointer[func()]   // draws a frame, where there is one
+	dirs   atomic.Pointer[[]string] // the folders open, for windows that ask
 }
 
 // openSpace readies a workspace in the folder that holds dir: its
@@ -55,6 +67,12 @@ func (s *spaces) openSpace(dir string) (*ui, error) {
 			u.say("Your uncommitted changes are not in the agents' worktrees: they start from HEAD.")
 		}
 	}
+	if s.cfg != nil {
+		u.cfg, u.cfgBroken = s.cfg, s.cfgBroken
+	}
+	p := u.proj()
+	u.check = p.Check
+	u.notes.Store(p.Notes)
 	u.home, u.kept = s.home, loadSaved(s.home, u.dir)
 	if i := s.byID(u.kept.ID); i >= 0 { // it is open: nothing to open again
 		u.kept = saved{}
@@ -67,10 +85,11 @@ func (s *spaces) openSpace(dir string) (*ui, error) {
 }
 
 func (s *spaces) add(u *ui) {
-	u.sp = s
+	u.sp, u.wake = s, s.wake
 	for _, o := range s.list { // what was asked of squeeze for a repository holds for all of it
 		if u.root != "" && o.root == u.root {
-			u.check, u.notes = o.check, o.notes
+			u.check = o.check
+			u.notes.Store(o.notes.Load())
 			break
 		}
 	}
@@ -78,6 +97,7 @@ func (s *spaces) add(u *ui) {
 		s.adopt(u)
 	}
 	s.list = append(s.list, u)
+	s.noteDirs()
 }
 
 // byID is the place of the open workspace with this id, or -1.
@@ -195,6 +215,7 @@ func (s *spaces) close(i int) {
 		r.stop()
 	}
 	s.list = slices.Delete(s.list, i, i+1)
+	s.noteDirs()
 	if unlock := s.locks[u.root]; unlock != nil && !slices.ContainsFunc(s.list, func(o *ui) bool { return o.root == u.root }) {
 		unlock()
 		delete(s.locks, u.root)

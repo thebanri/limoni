@@ -34,6 +34,8 @@ type agentDef struct {
 	// Reopened is set by chatDef: it starts on an earlier conversation, with
 	// no prompt, and can be given one as soon as it is up.
 	Reopened bool
+	// Setup says the command runs the project's setup first (afterSetup).
+	Setup bool
 	// Env, if set, is added to the agent's environment; dir is its worktree.
 	Env func(dir string) []string
 }

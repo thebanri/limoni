@@ -28,6 +28,7 @@ type chat struct {
 	title string
 	dir   string // the folder it ran in, and runs in again
 	at    time.Time
+	file  string // its transcript, if it is one file of JSON lines
 }
 
 // loadChats lists the user's earlier conversations, the latest first, but
@@ -67,7 +68,7 @@ func claudeChats(dir string) []chat {
 			f.Close()
 			continue
 		}
-		c := chat{agent: "claude", id: strings.TrimSuffix(filepath.Base(path), ".jsonl"), at: fi.ModTime()}
+		c := chat{agent: "claude", file: path, id: strings.TrimSuffix(filepath.Base(path), ".jsonl"), at: fi.ModTime()}
 		head := make([]byte, 64<<10)
 		n, _ := io.ReadFull(f, head)
 		first := ""
@@ -422,6 +423,11 @@ func (u *ui) startChat(c chat, name string, worktree bool) *racer {
 		hooks = ""
 	}
 	def, ok := chatDef(c, hooks, worktree)
+	port := 0
+	if worktree {
+		port = u.freePort()
+		def = withPort(def, port)
+	}
 	if !ok {
 		u.say(c.agent + " cannot open an earlier conversation from here.")
 		return nil
@@ -440,7 +446,7 @@ func (u *ui) startChat(c chat, name string, worktree bool) *racer {
 		u.say(c.agent + ": " + err.Error())
 		return nil
 	}
-	r.task, r.job, r.chatID = c.title, -1, c.id
+	r.task, r.job, r.chatID, r.port = c.title, -1, c.id, port
 	r.setSession(c.id)
 	r.asked.Store(true) // it waits for the user from the start: nothing was asked of it yet
 	u.racersMu.Lock()
@@ -538,7 +544,7 @@ func (u *ui) drawChats(f *limoni.Frame) {
 		}
 		color := limoni.Style{Fg: limoni.Hex("#888888")}
 		if def, ok := chatDef(c, "", false); ok {
-			color = limoni.Style{Fg: limoni.Hex(def.Color), Bg: style.Bg}
+			color = limoni.Style{Fg: tone(def.Color), Bg: style.Bg}
 		}
 		folder := tilde(c.dir, u.home)
 		if u.projSel > 0 { // said at the left already
